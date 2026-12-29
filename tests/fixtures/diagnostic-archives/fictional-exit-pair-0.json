@@ -1,0 +1,741 @@
+{
+  "schema": "artarchivist.source-scan-exit-pair.v1",
+  "status": "complete",
+  "identity": {
+    "run_id": "local",
+    "run_attempt": 1,
+    "job_id": "local",
+    "session_token": "33333333333333333333333333333333",
+    "head_sha": "local"
+  },
+  "code": {
+    "revision": "1111111111111111111111111111111111111111",
+    "dirty": true,
+    "checkout_dirty": true,
+    "digests": {
+      "benchmarks/source_scan_profile.py": "4444444444444444444444444444444444444444444444444444444444444444",
+      "benchmarks/source_scan_soak.py": "4444444444444444444444444444444444444444444444444444444444444444",
+      "benchmarks/source_scan_profile_series.py": "4444444444444444444444444444444444444444444444444444444444444444",
+      "artarchivist/catalog.py": "4444444444444444444444444444444444444444444444444444444444444444",
+      "artarchivist/sources.py": "4444444444444444444444444444444444444444444444444444444444444444",
+      "artarchivist/media.py": "4444444444444444444444444444444444444444444444444444444444444444",
+      "benchmarks/source_scan_exit_probe.py": "4444444444444444444444444444444444444444444444444444444444444444",
+      "benchmarks/source_scan_exit_series.py": "4444444444444444444444444444444444444444444444444444444444444444"
+    }
+  },
+  "runtime": {
+    "platform": "Linux",
+    "machine": "x86_64",
+    "os_release": "6.0",
+    "python_implementation": "CPython",
+    "python_version": "3.13.0",
+    "sqlite_version": "3.45.0",
+    "pillow_version": "11.0.0",
+    "png_zlib_version": "1.3.1",
+    "cpu_logical_count": 4,
+    "host_kind": "unverified",
+    "runner_image": null,
+    "runner_image_version": null,
+    "cpu_model": null,
+    "ram_total_bytes": null,
+    "filesystem": null,
+    "storage": null,
+    "power_policy": null,
+    "antivirus": null
+  },
+  "configuration": {
+    "count": 64,
+    "page_size": 16,
+    "pairs": 4,
+    "pair_index": 1
+  },
+  "order": [
+    "baseline",
+    "instrumented"
+  ],
+  "samples": [
+    {
+      "position": 1,
+      "trial": {
+        "schema": "artarchivist.source-scan-exit-trial.v1",
+        "status": "complete",
+        "variant": "baseline",
+        "identity": {
+          "run_id": "local",
+          "run_attempt": 1,
+          "job_id": "local",
+          "session_token": "33333333333333333333333333333333",
+          "head_sha": "local"
+        },
+        "code": {
+          "revision": "1111111111111111111111111111111111111111",
+          "dirty": true,
+          "checkout_dirty": true,
+          "digests": {
+            "benchmarks/source_scan_profile.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_soak.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_profile_series.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "artarchivist/catalog.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "artarchivist/sources.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "artarchivist/media.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_exit_probe.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_exit_series.py": "4444444444444444444444444444444444444444444444444444444444444444"
+          }
+        },
+        "runtime": {
+          "platform": "Linux",
+          "machine": "x86_64",
+          "os_release": "6.0",
+          "python_implementation": "CPython",
+          "python_version": "3.13.0",
+          "sqlite_version": "3.45.0",
+          "pillow_version": "11.0.0",
+          "png_zlib_version": "1.3.1",
+          "cpu_logical_count": 4,
+          "host_kind": "unverified",
+          "runner_image": null,
+          "runner_image_version": null,
+          "cpu_model": null,
+          "ram_total_bytes": null,
+          "filesystem": null,
+          "storage": null,
+          "power_policy": null,
+          "antivirus": null
+        },
+        "configuration": {
+          "count": 64,
+          "page_size": 16
+        },
+        "phases": {},
+        "soak": {
+          "schema": "artarchivist.source-scan-soak.v1",
+          "platform": "Linux",
+          "python_version": "3.13.0",
+          "fixture_kind": "generated-fictional-png",
+          "file_count": 64,
+          "page_size": 16,
+          "observation_pages": 4,
+          "index_pages": 4,
+          "observation_seconds": 0.0,
+          "index_seconds": 0.0,
+          "fresh_resume_seconds": 0.0,
+          "timings_ns": {
+            "observation": 10,
+            "indexing": 10,
+            "fresh_resume": 20
+          },
+          "catalog_schema_version": 5,
+          "fixture": {
+            "recipe": "tiny-rgba-png-eight-content-canonical.v1",
+            "width": 32,
+            "height": 32,
+            "mode": "RGBA",
+            "encoded_contents": 8,
+            "directory_group_size": 256,
+            "initial_files": 64,
+            "initial_bytes": 6896,
+            "resume_added_files": 1,
+            "resume_added_bytes": 105
+          },
+          "memory_scope": "python-tracemalloc-scan-protocol-after-fixture-setup",
+          "cache_scope": "fixture-created-and-stat-checked-os-cache-uncontrolled",
+          "python_peak_allocated_bytes": 100,
+          "assets_after_recovery": 65,
+          "interruption_resumed": true,
+          "offline_retained_assets": true,
+          "source_files_unchanged": true,
+          "source_bytes_unchanged": true,
+          "stable_identity_retained": true,
+          "note": "Local generated fixture; no real network share or native watcher tested."
+        }
+      }
+    },
+    {
+      "position": 2,
+      "trial": {
+        "schema": "artarchivist.source-scan-exit-trial.v1",
+        "status": "complete",
+        "variant": "instrumented",
+        "identity": {
+          "run_id": "local",
+          "run_attempt": 1,
+          "job_id": "local",
+          "session_token": "33333333333333333333333333333333",
+          "head_sha": "local"
+        },
+        "code": {
+          "revision": "1111111111111111111111111111111111111111",
+          "dirty": true,
+          "checkout_dirty": true,
+          "digests": {
+            "benchmarks/source_scan_profile.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_soak.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_profile_series.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "artarchivist/catalog.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "artarchivist/sources.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "artarchivist/media.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_exit_probe.py": "4444444444444444444444444444444444444444444444444444444444444444",
+            "benchmarks/source_scan_exit_series.py": "4444444444444444444444444444444444444444444444444444444444444444"
+          }
+        },
+        "runtime": {
+          "platform": "Linux",
+          "machine": "x86_64",
+          "os_release": "6.0",
+          "python_implementation": "CPython",
+          "python_version": "3.13.0",
+          "sqlite_version": "3.45.0",
+          "pillow_version": "11.0.0",
+          "png_zlib_version": "1.3.1",
+          "cpu_logical_count": 4,
+          "host_kind": "unverified",
+          "runner_image": null,
+          "runner_image_version": null,
+          "cpu_model": null,
+          "ram_total_bytes": null,
+          "filesystem": null,
+          "storage": null,
+          "power_policy": null,
+          "antivirus": null
+        },
+        "configuration": {
+          "count": 64,
+          "page_size": 16
+        },
+        "phases": {
+          "observation": {
+            "elapsed_ns": 0,
+            "strata": {
+              "transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          "indexing": {
+            "elapsed_ns": 0,
+            "strata": {
+              "transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          "cancellation": {
+            "elapsed_ns": 0,
+            "strata": {
+              "transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          "fresh_resume": {
+            "elapsed_ns": 0,
+            "strata": {
+              "transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          "stable_followup": {
+            "elapsed_ns": 0,
+            "strata": {
+              "transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          "offline": {
+            "elapsed_ns": 0,
+            "strata": {
+              "transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          "online_recovery": {
+            "elapsed_ns": 0,
+            "strata": {
+              "transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_normal": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "no_transaction_exception": {
+                "count": 0,
+                "total_ns": 0,
+                "min_ns": null,
+                "max_ns": null,
+                "buckets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              }
+            }
+          }
+        },
+        "soak": {
+          "schema": "artarchivist.source-scan-soak.v1",
+          "platform": "Linux",
+          "python_version": "3.13.0",
+          "fixture_kind": "generated-fictional-png",
+          "file_count": 64,
+          "page_size": 16,
+          "observation_pages": 4,
+          "index_pages": 4,
+          "observation_seconds": 0.0,
+          "index_seconds": 0.0,
+          "fresh_resume_seconds": 0.0,
+          "timings_ns": {
+            "observation": 20,
+            "indexing": 20,
+            "fresh_resume": 40
+          },
+          "catalog_schema_version": 5,
+          "fixture": {
+            "recipe": "tiny-rgba-png-eight-content-canonical.v1",
+            "width": 32,
+            "height": 32,
+            "mode": "RGBA",
+            "encoded_contents": 8,
+            "directory_group_size": 256,
+            "initial_files": 64,
+            "initial_bytes": 6896,
+            "resume_added_files": 1,
+            "resume_added_bytes": 105
+          },
+          "memory_scope": "python-tracemalloc-scan-protocol-after-fixture-setup",
+          "cache_scope": "fixture-created-and-stat-checked-os-cache-uncontrolled",
+          "python_peak_allocated_bytes": 100,
+          "assets_after_recovery": 65,
+          "interruption_resumed": true,
+          "offline_retained_assets": true,
+          "source_files_unchanged": true,
+          "source_bytes_unchanged": true,
+          "stable_identity_retained": true,
+          "note": "Local generated fixture; no real network share or native watcher tested."
+        }
+      }
+    }
+  ],
+  "wall_ns": 100,
+  "cleanup": {
+    "workers_reaped": true,
+    "owned_storage_removed": true,
+    "storage_retained": false
+  },
+  "issues": []
+}

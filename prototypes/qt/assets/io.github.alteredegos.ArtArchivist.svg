@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Art Archivist</title>
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="#18243c"/>
+  <rect x="15" y="15" width="226" height="226" rx="49" fill="none" stroke="#415370" stroke-width="6"/>
+  <g transform="rotate(-13 111 125)">
+    <rect x="49" y="60" width="126" height="143" rx="15" fill="#8774ca" stroke="#18243c" stroke-width="7"/>
+    <rect x="62" y="73" width="100" height="99" rx="8" fill="#c4b8f2"/>
+    <path d="M62 146 92 116 119 151 142 135 162 159v13H62Z" fill="#6f61b4"/>
+  </g>
+  <g transform="rotate(7 151 126)">
+    <rect x="85" y="52" width="126" height="153" rx="15" fill="#f1eddd" stroke="#18243c" stroke-width="8"/>
+    <rect x="99" y="67" width="98" height="105" rx="7" fill="#71c9ca"/>
+    <circle cx="172" cy="91" r="13" fill="#fff0b1"/>
+    <path d="M99 149 129 116l27 29 17-17 24 24v20H99Z" fill="#346b91"/>
+    <path d="M99 159 121 140l20 17 17-11 39 19v7H99Z" fill="#203a5d"/>
+    <rect x="99" y="184" width="57" height="7" rx="3.5" fill="#a39d8e"/>
+    <rect x="166" y="184" width="31" height="7" rx="3.5" fill="#a39d8e"/>
+  </g>
+</svg>

@@ -1,0 +1,1060 @@
+{
+  "schema": "artarchivist.source-scan-profile-trial.v1",
+  "status": "complete",
+  "variant": "instrumented",
+  "identity": {
+    "run_id": "local",
+    "run_attempt": 1
+  },
+  "code": {
+    "revision": "1111111111111111111111111111111111111111",
+    "dirty": true,
+    "checkout_dirty": true,
+    "digests": {
+      "benchmarks/source_scan_profile.py": "2222222222222222222222222222222222222222222222222222222222222222",
+      "benchmarks/source_scan_soak.py": "2222222222222222222222222222222222222222222222222222222222222222",
+      "benchmarks/source_scan_profile_series.py": "2222222222222222222222222222222222222222222222222222222222222222",
+      "artarchivist/catalog.py": "2222222222222222222222222222222222222222222222222222222222222222",
+      "artarchivist/sources.py": "2222222222222222222222222222222222222222222222222222222222222222",
+      "artarchivist/media.py": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  },
+  "runtime": {
+    "platform": "Linux",
+    "machine": "x86_64",
+    "os_release": "6.0",
+    "python_implementation": "CPython",
+    "python_version": "3.13.0",
+    "sqlite_version": "3.45.0",
+    "pillow_version": "11.0.0",
+    "png_zlib_version": "1.3.1",
+    "cpu_logical_count": 4,
+    "host_kind": "unverified",
+    "runner_image": null,
+    "runner_image_version": null,
+    "cpu_model": null,
+    "ram_total_bytes": null,
+    "filesystem": null,
+    "storage": null,
+    "power_policy": null,
+    "antivirus": null
+  },
+  "configuration": {
+    "count": 64,
+    "page_size": 16
+  },
+  "phases": {
+    "observation": {
+      "elapsed_ns": 20,
+      "elapsed_seconds": 2e-08,
+      "operations": {
+        "scan_pass": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 20,
+          "exclusive_ns": 20,
+          "inclusive_seconds": 2e-08,
+          "exclusive_seconds": 2e-08
+        },
+        "enumeration": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_setup": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_teardown": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_open": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_statement_execute": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_result_fetch": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_enter": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_exit": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_close": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "index_file": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "rename_hash_validation": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_constructor": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_update": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_digest": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        }
+      },
+      "counts": {},
+      "pages": 4,
+      "totals": {
+        "updated": 0,
+        "errors": 0,
+        "indexed": 0,
+        "renamed": 0,
+        "missing": 0,
+        "overlap_skipped": 0,
+        "pending": 64,
+        "unchanged": 0,
+        "ignored_existing": 0,
+        "unsupported": 0
+      }
+    },
+    "indexing": {
+      "elapsed_ns": 20,
+      "elapsed_seconds": 2e-08,
+      "operations": {
+        "scan_pass": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 20,
+          "exclusive_ns": 20,
+          "inclusive_seconds": 2e-08,
+          "exclusive_seconds": 2e-08
+        },
+        "enumeration": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_setup": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_teardown": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_open": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_statement_execute": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_result_fetch": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_enter": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_exit": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_close": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "index_file": {
+          "calls": 64,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "rename_hash_validation": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_constructor": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_update": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_digest": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        }
+      },
+      "counts": {
+        "sha256_bytes": 6896
+      },
+      "pages": 4,
+      "totals": {
+        "updated": 0,
+        "errors": 0,
+        "indexed": 64,
+        "renamed": 0,
+        "missing": 0,
+        "overlap_skipped": 0,
+        "pending": 0,
+        "unchanged": 0,
+        "ignored_existing": 0,
+        "unsupported": 0
+      }
+    },
+    "cancellation": {
+      "elapsed_ns": 20,
+      "elapsed_seconds": 2e-08,
+      "operations": {
+        "scan_pass": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 20,
+          "exclusive_ns": 20,
+          "inclusive_seconds": 2e-08,
+          "exclusive_seconds": 2e-08
+        },
+        "enumeration": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_setup": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_teardown": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_open": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_statement_execute": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_result_fetch": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_enter": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_exit": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_close": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "index_file": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "rename_hash_validation": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_constructor": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_update": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_digest": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        }
+      },
+      "counts": {},
+      "pages": 2,
+      "totals": {
+        "updated": 0,
+        "errors": 0,
+        "indexed": 0,
+        "renamed": 0,
+        "missing": 0,
+        "overlap_skipped": 0,
+        "pending": 0,
+        "unchanged": 21,
+        "ignored_existing": 0,
+        "unsupported": 0
+      }
+    },
+    "fresh_resume": {
+      "elapsed_ns": 20,
+      "elapsed_seconds": 2e-08,
+      "operations": {
+        "scan_pass": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 20,
+          "exclusive_ns": 20,
+          "inclusive_seconds": 2e-08,
+          "exclusive_seconds": 2e-08
+        },
+        "enumeration": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_setup": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_teardown": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_open": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_statement_execute": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_result_fetch": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_enter": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_exit": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_close": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "index_file": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "rename_hash_validation": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_constructor": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_update": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_digest": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        }
+      },
+      "counts": {},
+      "pages": 5,
+      "totals": {
+        "updated": 0,
+        "errors": 0,
+        "indexed": 0,
+        "renamed": 0,
+        "missing": 0,
+        "overlap_skipped": 0,
+        "pending": 1,
+        "unchanged": 64,
+        "ignored_existing": 0,
+        "unsupported": 0
+      }
+    },
+    "stable_followup": {
+      "elapsed_ns": 20,
+      "elapsed_seconds": 2e-08,
+      "operations": {
+        "scan_pass": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 20,
+          "exclusive_ns": 20,
+          "inclusive_seconds": 2e-08,
+          "exclusive_seconds": 2e-08
+        },
+        "enumeration": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_setup": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_teardown": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_open": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_statement_execute": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_result_fetch": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_enter": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_exit": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_close": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "index_file": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "rename_hash_validation": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_constructor": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_update": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_digest": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        }
+      },
+      "counts": {
+        "sha256_bytes": 105
+      },
+      "pages": 5,
+      "totals": {
+        "updated": 0,
+        "errors": 0,
+        "indexed": 1,
+        "renamed": 0,
+        "missing": 0,
+        "overlap_skipped": 0,
+        "pending": 0,
+        "unchanged": 64,
+        "ignored_existing": 0,
+        "unsupported": 0
+      }
+    },
+    "online_recovery": {
+      "elapsed_ns": 20,
+      "elapsed_seconds": 2e-08,
+      "operations": {
+        "scan_pass": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 20,
+          "exclusive_ns": 20,
+          "inclusive_seconds": 2e-08,
+          "exclusive_seconds": 2e-08
+        },
+        "enumeration": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_setup": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_teardown": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_open": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_statement_execute": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_result_fetch": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_enter": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_exit": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_close": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "index_file": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "rename_hash_validation": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_constructor": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_update": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_digest": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        }
+      },
+      "counts": {},
+      "pages": 5,
+      "totals": {
+        "updated": 0,
+        "errors": 0,
+        "indexed": 0,
+        "renamed": 0,
+        "missing": 0,
+        "overlap_skipped": 0,
+        "pending": 0,
+        "unchanged": 65,
+        "ignored_existing": 0,
+        "unsupported": 0
+      }
+    },
+    "offline": {
+      "elapsed_ns": 20,
+      "elapsed_seconds": 2e-08,
+      "operations": {
+        "scan_pass": {
+          "calls": 1,
+          "failures": 0,
+          "inclusive_ns": 20,
+          "exclusive_ns": 20,
+          "inclusive_seconds": 2e-08,
+          "exclusive_seconds": 2e-08
+        },
+        "enumeration": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_setup": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "catalog_connection_teardown": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_open": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_statement_execute": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_result_fetch": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_enter": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_transaction_exit": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sqlite_connection_close": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "index_file": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "rename_hash_validation": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_constructor": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_update": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        },
+        "sha256_digest": {
+          "calls": 0,
+          "failures": 0,
+          "inclusive_ns": 0,
+          "exclusive_ns": 0,
+          "inclusive_seconds": 0.0,
+          "exclusive_seconds": 0.0
+        }
+      },
+      "counts": {}
+    }
+  },
+  "soak": {
+    "schema": "artarchivist.source-scan-soak.v1",
+    "platform": "Linux",
+    "python_version": "3.13.0",
+    "fixture_kind": "generated-fictional-png",
+    "file_count": 64,
+    "page_size": 16,
+    "observation_pages": 4,
+    "index_pages": 4,
+    "observation_seconds": 0.0,
+    "index_seconds": 0.0,
+    "fresh_resume_seconds": 0.0,
+    "timings_ns": {
+      "observation": 20,
+      "indexing": 20,
+      "fresh_resume": 40
+    },
+    "catalog_schema_version": 4,
+    "fixture": {
+      "recipe": "tiny-rgba-png-eight-content-canonical.v1",
+      "width": 32,
+      "height": 32,
+      "mode": "RGBA",
+      "encoded_contents": 8,
+      "directory_group_size": 256,
+      "initial_files": 64,
+      "initial_bytes": 6896,
+      "resume_added_files": 1,
+      "resume_added_bytes": 105
+    },
+    "memory_scope": "python-tracemalloc-scan-protocol-after-fixture-setup",
+    "cache_scope": "fixture-created-and-stat-checked-os-cache-uncontrolled",
+    "python_peak_allocated_bytes": 100,
+    "assets_after_recovery": 65,
+    "interruption_resumed": true,
+    "offline_retained_assets": true,
+    "source_files_unchanged": true,
+    "source_bytes_unchanged": true,
+    "stable_identity_retained": true,
+    "note": "Local generated fixture; no real network share or native watcher tested."
+  }
+}

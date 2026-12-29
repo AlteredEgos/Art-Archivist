@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Art Archivist
+GenericName=Artwork Gallery
+Comment=Local artwork gallery and catalog
+Exec=ArtArchivistQt.bin
+Icon=io.github.alteredegos.ArtArchivist
+Terminal=false
+Categories=Graphics;Viewer;
+StartupNotify=true
