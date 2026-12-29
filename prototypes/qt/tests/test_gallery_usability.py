@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import QEvent, QRect, Qt
+from PySide6.QtCore import QEvent, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QKeyEvent, QPainter, QPixmap, QPalette, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem, QStyle
 
@@ -349,6 +349,50 @@ class GalleryUsabilityTests(unittest.TestCase):
         self.assertTrue(worker.stop())
         self.assertLess(time.monotonic() - began, 2.5)
         self.assertFalse(worker.isRunning())
+
+    def test_hidden_window_cleanup_waits_for_admission_release(self):
+        window, _asset, _source = self.asset(size=(128, 64))
+        owner = window._admission_owner
+        self.assertIsNotNone(owner)
+        self.assertFalse(window.isVisible())
+        reap = owner.reap_owned_processes
+        blocked = True
+        delayed = False
+
+        def unblock():
+            nonlocal blocked
+            blocked = False
+
+        def delayed_reap():
+            nonlocal delayed
+            if blocked:
+                if not delayed:
+                    delayed = True
+                    QTimer.singleShot(100, unblock)
+                return 1
+            return reap()
+
+        with patch.object(owner, "reap_owned_processes", side_effect=delayed_reap):
+            close_window_and_wait(window, self.app)
+        self.assertTrue(delayed, "Must exercise a deferred close")
+        self.assertFalse(blocked)
+        self.assertTrue(window.catalog_client.gateway.close_complete)
+        self.assertIsNone(window._admission_owner)
+        self.assertFalse(owner.coordinator_claimed)
+        self.assertEqual(owner.references, 1, "Only the fixture may still own the catalog")
+
+    def test_hidden_window_cleanup_timeout_does_not_release_live_owner(self):
+        window, _asset, _source = self.asset(size=(128, 64))
+        owner = window._admission_owner
+        self.assertIsNotNone(owner)
+        with patch.object(owner, "reap_owned_processes", return_value=1):
+            with self.assertRaisesRegex(AssertionError, "admission_owner_retained=True"):
+                close_window_and_wait(window, self.app, timeout_ms=250)
+            self.assertIs(window._admission_owner, owner)
+            self.assertTrue(owner.coordinator_claimed)
+        close_window_and_wait(window, self.app)
+        self.assertIsNone(window._admission_owner)
+        self.assertEqual(owner.references, 1)
 
     def test_thumbnail_decoder_start_failure_is_visible(self):
         _window, asset, _source = self.asset()

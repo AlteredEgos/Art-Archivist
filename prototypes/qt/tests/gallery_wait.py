@@ -311,35 +311,37 @@ def wait_for_review_write(window, *, row, asset_id, previous_generation,
 
 
 def close_window_and_wait(window, app, *, timeout_ms=DEFAULT_TIMEOUT_MS):
-    """Request close and keep pumping until the worker has actually finished."""
+    """Wait for accepted close, all gateway work and coordinator release."""
     gateway = window.catalog_client.gateway
-    finished = False
     loop = QEventLoop()
     timeout = QTimer()
     timeout.setSingleShot(True)
+    poll = QTimer()
+    poll.setInterval(50)
     gateway.finished.connect(loop.quit)
+    poll.timeout.connect(loop.quit)
     timeout.timeout.connect(loop.quit)
     try:
-        window.close()
         timeout.start(timeout_ms)
-        while not gateway.close_complete and timeout.isActive():
-            loop.exec()
+        poll.start()
+        while timeout.isActive():
+            accepted = window.close()
             app.processEvents()
-        if gateway.close_complete:
-            finished = True
-        if not finished:
-            raise AssertionError(
-                f"Timed out waiting for actual catalog gateway close within {timeout_ms} ms; "
-                f"current state: {_snapshot(window)}"
-            )
-        if window.isVisible():
-            # closeEvent retries after the gateway's finished signal.
-            window.close()
-            app.processEvents()
-        if window.isVisible():
-            raise AssertionError(
-                f"Catalog gateway finished but window remains visible; {_snapshot(window)}"
-            )
+            # Hidden/offscreen windows are never visible, even if closeEvent
+            # ignored the close because a helper still owns the catalog.
+            # Gateway completion alone is not completion of window shutdown.
+            if (accepted and gateway.close_complete and not window.isVisible()
+                    and window._admission_owner is None):
+                return
+            if timeout.isActive():
+                loop.exec()
+        owner = window._admission_owner
+        raise AssertionError(
+            f"Timed out waiting for actual window close and catalog ownership release "
+            f"within {timeout_ms} ms; admission_owner_retained={owner is not None}; "
+            f"current state: {_snapshot(window)}"
+        )
     finally:
         gateway.finished.disconnect(loop.quit)
+        poll.stop()
         timeout.stop()
