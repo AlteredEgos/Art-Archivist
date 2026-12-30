@@ -1,4 +1,4 @@
-# ArtArchivist contributor guidance
+# Art Archivist contributor guidance
 
 ## Start here
 
@@ -45,3 +45,21 @@ skips, and checks not run with the exact tested source and environment.
 - Follow [the diagnostic experiment policy](docs/diagnostic-experiment-policy.md).
   Completed measurement cohorts are historical; ordinary edits do not authorize
   fresh diagnostic runs or opt-in CI labels.
+
+## Working in bounded batches
+
+- When the user or lead directs delegation, divide independent tasks among
+  subagents. Use the lowest sufficient reasoning effort. Raise it for difficult
+  correctness questions, migrations, security, or independent review. Reconcile
+  findings and edits before integrating them.
+- Diagnose failures before retesting. Retry an infrastructure-only failure at
+  most once per affected job. Avoid duplicate manual CI runs and never skip a
+  required matrix. Verify the exact HEAD and applicable pull request checks.
+  If blocked, continue independent work or report the concrete blocker.
+- Follow the project owner's current authorization for feature-branch pushes
+  and draft pull requests. Merging, deployment, binary replacement, credential
+  changes, and production data changes each require explicit scope.
+- Before every push, verify the destination repository and the approved public
+  Git author and committer on the outgoing commits. Keep former repository
+  history, private identifiers, local paths, and personal metadata out of
+  public changes, pull requests, logs, and artifacts.

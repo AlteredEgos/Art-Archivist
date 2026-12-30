@@ -42,10 +42,25 @@ def main(argv=None):
     add_source.add_argument("--non-recursive", action="store_true")
     source_list = commands.add_parser("list-sources")
     source_list.add_argument("database", type=Path)
-    scan = commands.add_parser("scan-sources")
+    scan = commands.add_parser(
+        "scan-sources",
+        description=(
+            "Name filters apply to a single partial scan and require --source-id. "
+            "Quote case-sensitive basename globs to prevent shell expansion. "
+            "Rerun without filters for full reconciliation."
+        ),
+    )
     scan.add_argument("database", type=Path)
     scan.add_argument("--source-id")
     scan.add_argument("--quiet-seconds", type=float, default=2.0)
+    scan.add_argument(
+        "--include-name", dest="include_names", action="append", default=[], metavar="GLOB",
+        help="Include names matching any supplied glob (repeatable, default all).",
+    )
+    scan.add_argument(
+        "--exclude-name", dest="exclude_names", action="append", default=[], metavar="GLOB",
+        help="Exclude names matching any supplied glob (repeatable). Exclusions win.",
+    )
     for name in ("pause-source", "resume-source"):
         command = commands.add_parser(name)
         command.add_argument("database", type=Path)
@@ -86,6 +101,7 @@ def main(argv=None):
                     result = scan_sources(
                         args.database, source_id=args.source_id,
                         quiet_seconds=args.quiet_seconds,
+                        include_names=args.include_names, exclude_names=args.exclude_names,
                     )
                 else:
                     result = set_source_enabled(

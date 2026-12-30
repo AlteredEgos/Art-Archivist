@@ -89,6 +89,11 @@ failures emit a JSON error on stderr and exit with status 1.
 - `inspect-zip` preserves original member paths, suggests ASCII names based on
   signature hints, and reports blocked entries. It never extracts content.
 
+To process selected filenames for one pass, use `scan-sources` with
+`--source-id SOURCE_UUID --include-name '*.png' --exclude-name 'draft*'`.
+Repeat the filters on the next pass to advance matching files. Run without
+filters for [full reconciliation](docs/source-scanning-prototype.md#filtering-one-cli-pass).
+
 Signatures currently cover PNG, JPEG, GIF, WebP, and selected MP4 brands. A
 signature is **not** a successful decoder validation: truncated or malformed media
 can match. The thumbnail command performs decoder validation for the requested
