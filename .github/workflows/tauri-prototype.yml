@@ -11,6 +11,7 @@ permissions:
   contents: read
 jobs:
   test-benchmark-package:
+    name: Tauri test and package (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
