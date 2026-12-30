@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 try:
-    from PySide6.QtCore import QEventLoop, QTimer, QObject, Signal
+    from PySide6.QtCore import QEventLoop, QTimer, QObject, Signal, Qt
     from PySide6.QtWidgets import QApplication
 except ImportError:
     QApplication = None
@@ -477,7 +477,20 @@ class ControllerThreadTests(unittest.TestCase):
         main_entered, main_release = self.event(), self.event()
         cleanup_entered, cleanup_release = self.event(), self.event()
         saved, acked = self.event(), self.event()
+        main_finished, cleanup_saw_finished = self.event(), self.event()
         controller, owner, monitor = self.controller, self.owner, self.monitor
+
+        def observed_job_factory(owner, kind, epoch, callback, parent):
+            job = _ScheduleJob(owner, kind, epoch, callback, parent)
+            if kind == 'injected_main':
+                # Observe actual QThread.finished directly before the controller
+                # connects its queued completion slot. A later, independent
+                # Python observer may be delivered after cleanup already starts.
+                # The callback only sets a thread-safe Event, never GUI state.
+                job.finished.connect(main_finished.set, Qt.ConnectionType.DirectConnection)
+            return job
+
+        controller._job_factory = observed_job_factory
         class Actor:
             active = True
             def __init__(self):
@@ -485,6 +498,10 @@ class ControllerThreadTests(unittest.TestCase):
             def request_cancel(self):
                 pass
             def reap_owned_cleanup(self):
+                # Capture the finish observation at cleanup entry, not later
+                # when the GUI thread happens to inspect its own event queue.
+                if main_finished.is_set():
+                    cleanup_saw_finished.set()
                 cleanup_entered.set(); monitor.changed.emit()
                 if not cleanup_release.wait(3):
                     raise RuntimeError('generated cleanup deadline')
@@ -513,15 +530,16 @@ class ControllerThreadTests(unittest.TestCase):
                 raise RuntimeError('generated main deadline')
         with patch.object(module, 'LiveStopSession', StopSession):
             main_job = controller._start_job('injected_main', work, actor_factory=lambda job: actor)
-            main_finished = self.event()
-            main_job.finished.connect(main_finished.set)
             self.wait_until(main_entered.is_set)
             controller.disable()
             self.wait_until(lambda: saved.is_set() and controller.view.phase == 'stop_saved_waiting_cleanup')
             self.assertTrue(main_job.isRunning())
+            self.assertFalse(main_finished.is_set())
             self.assertFalse(acked.is_set())
             main_release.set()
             self.wait_until(cleanup_entered.is_set)
+            self.assertTrue(cleanup_saw_finished.is_set(),
+                            'Cleanup began before the main QThread emitted finished')
             self.assertTrue(main_finished.is_set())
             self.assertFalse(controller.idle)
             self.assertFalse(acked.is_set())
