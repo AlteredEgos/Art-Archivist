@@ -94,7 +94,9 @@ python -m benchmarks.gallery_fixture /tmp/artarchivist-fictional-gallery
    temporary directory. Reopen it later with **Open existing library**.
 2. Choose **Add folder**, select `/tmp/artarchivist-fictional-gallery`, then
    choose **Inbox**. **Reviewed** and **Ignore Until Modified** are also
-   available for sources added later.
+   available for sources added later. **Include subfolders** is checked by
+   default. Uncheck it to scan only files directly inside the selected folder.
+   The scan-target list shows the saved scope for each source.
 3. Choose **Scan source**. The scan runs in the background, reports progress,
    and waits for unchanged file size and modification time before indexing.
    The generated gallery includes PNG, JPEG, GIF, WebP, transparency, EXIF

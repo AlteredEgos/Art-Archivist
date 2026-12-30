@@ -82,6 +82,7 @@ from artarchivist.private_eval import (PrivateSelectionStore, assert_library_loc
 from artarchivist.sources import add_source, list_sources, scan_sources
 from artarchivist.thumbnail import ThumbnailCancelled, ThumbnailLimits, thumbnail_for
 from prototypes.qt.comparison import ComparisonDialog
+from prototypes.qt.source_registration import SourceRegistrationDialog
 from prototypes.qt.identity import APP_ID, app_icon
 from prototypes.qt.preview import FullImageDialog
 from prototypes.qt.recovery_qt import RecoveryDialog
@@ -4785,8 +4786,9 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.source_box.clear()
         self.source_box.addItem("All sources", None)
         for source in records:
+            scope = "subfolders included" if source["recursive"] else "folder only"
             label = (f"{source['name']} · {source['health']} · "
-                     f"{source['existing_file_policy'].replace('_', ' ')}")
+                     f"{source['existing_file_policy'].replace('_', ' ')} · {scope}")
             self.source_box.addItem(label, source["source_id"])
             self.source_box.setItemData(self.source_box.count() - 1, source["root_path"],
                                         Qt.ItemDataRole.ToolTipRole)
@@ -4846,15 +4848,11 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, "Choose read-only artwork source")
         if not folder:
             return
-        choices = ["Inbox", "Reviewed", "Ignore Until Modified"]
-        choice, accepted = QInputDialog.getItem(
-            self, "Existing files", "How should files already here enter the library?",
-            choices, 0, False,
-        )
-        if not accepted:
+        options = SourceRegistrationDialog(self)
+        if options.exec() != QDialog.DialogCode.Accepted:
             return
-        policy = {"Inbox": "inbox", "Reviewed": "reviewed",
-                  "Ignore Until Modified": "ignore_until_modified"}[choice]
+        policy = options.policy_box.currentData()
+        recursive = options.recursive_box.isChecked()
         try:
             assert_library_locations(self.database, self.cache_root, Path(folder))
             assert_outside_sources(self.private_root, [Path(folder)])
@@ -4874,7 +4872,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 self._source_added(records, source_id, selection_at_request,
                                    choice_epoch_at_request))
         self._mutate_catalog("add_source", (Path(folder),),
-                             kwargs={"existing_file_policy": policy}, callback=received)
+                             kwargs={"existing_file_policy": policy, "recursive": recursive},
+                             callback=received)
 
     def _source_added(self, records, source_id, selection_at_request, choice_epoch_at_request):
         self._publish_sources(records, source_id,
