@@ -2682,6 +2682,13 @@ class GalleryFilterPicker(QWidget):
         if self._cursor is not None:
             self._request(self._cursor)
 
+    def _lookup_feedback(self, message):
+        # Browse can use a shorter alias, an empty prefix, or a shared source name.
+        # Keep the actual choice visible while reporting lookup progress and errors.
+        if self.selected_id is not None:
+            message = f"Selected {self.selected_label}\n{message}"
+        self.feedback.setText(message)
+
     def _request(self, cursor):
         raw = self.text.text()
         try:
@@ -2695,13 +2702,13 @@ class GalleryFilterPicker(QWidget):
             self._loading = False
             self.results.hide()
             self.more.setEnabled(False)
-            self.feedback.setText(str(exc))
+            self._lookup_feedback(str(exc))
             return
         self._epoch += 1
         epoch = self._epoch
         self._loading = True
         self.more.setEnabled(False)
-        self.feedback.setText("Loading bounded suggestions…")
+        self._lookup_feedback("Loading bounded suggestions…")
         if self.kind == "source":
             category, operation, args = RequestClass.SOURCE, "sources", (prefix, cursor)
         else:
@@ -2719,7 +2726,7 @@ class GalleryFilterPicker(QWidget):
                 self.results.hide()
                 self._cursor = None
                 self.more.setEnabled(False)
-                self.feedback.setText(reply.message or reply.status)
+                self._lookup_feedback(reply.message or reply.status)
                 if reply.status in ("catalog_replaced", "catalog_unavailable"):
                     self.catalogInvalidated.emit(reply.status, reply.message or reply.status)
                 return
@@ -2743,19 +2750,19 @@ class GalleryFilterPicker(QWidget):
             self._cursor = page.next_cursor
             self.more.setEnabled(self._cursor is not None)
             if page.incomplete and self._cursor is None:
-                self.feedback.setText("Some labels or continuation are unavailable; refine the prefix.")
+                self._lookup_feedback("Some labels or continuation are unavailable; refine the prefix.")
             elif page.incomplete:
-                self.feedback.setText("Some labels are unavailable; refine the prefix if needed.")
+                self._lookup_feedback("Some labels are unavailable; refine the prefix if needed.")
             elif page.rows:
-                self.feedback.setText(f"{len(page.rows)} canonical suggestions on this page")
+                self._lookup_feedback(f"{len(page.rows)} canonical suggestions on this page")
             else:
-                self.feedback.setText("No matching canonical records")
+                self._lookup_feedback("No matching canonical records")
 
         _, reason = self.client.submit(category, operation, args,
                                        generation=epoch, callback=received)
         if reason:
             self._loading = False
-            self.feedback.setText(reason)
+            self._lookup_feedback(reason)
 
     def _choose(self, item):
         if item is None or not bool(item.flags() & Qt.ItemFlag.ItemIsEnabled):

@@ -326,16 +326,29 @@ class GalleryFilterWindowTests(unittest.TestCase):
         picker.browse.click()
         self.until(lambda: not picker._loading and picker.results.isVisible()
                    and picker.results.count() == 1)
-        QTest.keyClick(picker.results, Qt.Key.Key_Return)
+        QTest.keyClick(picker.text, Qt.Key.Key_Escape)
+        self.assertFalse(picker.results.isVisible())
+        self.assertIn(f"Selected {name} · Character", picker.feedback.text())
+        self.assertIn("suggestions", picker.feedback.text())
+        with patch.object(picker.client, "submit", return_value=(None, "Lookup busy")):
+            picker.browse.click()
+        self.assertIn("Lookup busy", picker.feedback.text())
+        self.assertIn(f"Selected {name} · Character", picker.feedback.text())
+        self.assertEqual(picker.selected_id, identifier)
         self.window.apply_filters_button.click()
         self.until(lambda: model._actionable and model._query.entity_id == identifier)
         self.assertEqual(model.rowCount(), 1)
+        picker.browse.click()
+        self.until(lambda: not picker._loading and picker.results.isVisible())
+        QTest.keyClick(picker.results, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, identifier)
 
         previous = model._generation
         for kind in ("Artist", "Character"):
             scope.setCurrentIndex(scope.findData(kind))
             self.until(lambda: not picker._loading)
             self.assertIsNone(picker.selected_id)
+            self.assertNotIn("Selected", picker.feedback.text())
             self.window.apply_filters_button.click()
             self.assertEqual(model._generation, previous)
             self.assertEqual(model._query.entity_id, identifier)
@@ -485,6 +498,9 @@ class GalleryFilterWindowTests(unittest.TestCase):
             if parent == "share":
                 picker.browse.click()
             self.until(lambda: results.isVisible() and not picker._loading and results.count() == 2)
+            if parent == "share":
+                self.assertIn("local", picker.feedback.text())
+                self.assertIn("suggestions", picker.feedback.text())
             labels = [results.item(i).text() for i in range(2)]
             for name in sources:
                 self.assertEqual(sum(name in label and "Exports" in label for label in labels), 1)
