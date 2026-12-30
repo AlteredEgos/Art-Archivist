@@ -90,7 +90,17 @@ class ExternalActionTests(unittest.TestCase):
         self.asset_id = catalog.index_file(self.database, self.media)
         self.stub = self.root / 'read_only_handler.py'
         self.log = self.root / 'literal-argv.json'
-        self.stub.write_text("import json, pathlib, sys\npathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:]), encoding='utf-8')\n", encoding='utf-8')
+        # The external command is intentionally asynchronous. A parseable JSON
+        # file is not evidence that the detached writer has closed its handle
+        # (Windows refuses deletion while that handle is open). Publish only
+        # after write_text has closed the staging file.
+        self.stub.write_text(
+            "import json, pathlib, sys\n"
+            "log = pathlib.Path(sys.argv[1])\n"
+            "stage = log.with_suffix(log.suffix + '.partial')\n"
+            "stage.write_text(json.dumps(sys.argv[2:]), encoding='utf-8')\n"
+            "stage.replace(log)\n",
+            encoding='utf-8')
         self.command = api.CommandSpec(sys.executable, (str(self.stub), str(self.log), 'fixed literal $(`never shell`)'))
 
     def target(self):
@@ -150,6 +160,46 @@ class ExternalActionTests(unittest.TestCase):
         self.assertIs(raised.exception.process, doubles[0])
         self.assertFalse(doubles[0].closed)
         self.assertFalse(self.log.exists())
+
+    def test_generated_handler_publishes_only_after_writer_closes(self):
+        # Execute the actual generated handler with a controlled slow write.
+        # A valid but still-open staging file must never be mistaken for the
+        # final dispatch receipt, even on POSIX where unlink would succeed.
+        entered, release = threading.Event(), threading.Event()
+        errors = []
+        code = compile(self.stub.read_text(encoding='utf-8'), str(self.stub), 'exec')
+        args = [str(self.stub), str(self.log), 'literal fixture', str(self.media)]
+
+        def held_write(path, data, *, encoding):
+            with path.open('w', encoding=encoding) as stream:
+                count = stream.write(data)
+                stream.flush()
+                entered.set()
+                if not release.wait(3):
+                    raise TimeoutError('Generated writer release deadline')
+            return count
+
+        def handler():
+            try:
+                exec(code, {})
+            except BaseException as exc:
+                errors.append(exc)
+
+        with patch.object(sys, 'argv', args), patch.object(Path, 'write_text', held_write):
+            worker = threading.Thread(target=handler)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(3), 'Generated writer never reached open-file barrier')
+                self.assertFalse(self.log.exists(), 'Receipt visible while writer still owns its handle')
+                self.assertTrue(self.log.with_suffix('.json.partial').is_file())
+            finally:
+                release.set()
+                worker.join(3)
+            self.assertFalse(worker.is_alive(), 'Generated writer did not finish')
+        self.assertEqual(errors, [])
+        self.assertFalse(self.log.with_suffix('.json.partial').exists())
+        self.assertEqual(self.wait_log(), args[2:])
+        self.log.unlink()
 
     def test_literal_adversarial_file_and_folder_dispatch_preserves_catalog_and_original(self):
         before = self.snapshot()
