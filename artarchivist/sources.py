@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from bisect import bisect_right
 import errno
+from fnmatch import fnmatchcase
 import hashlib
 import math
 import os
@@ -60,6 +61,27 @@ def _root_identity(root: Path) -> tuple[int, int]:
 
 class ScanCancelled(Exception):
     """An observation pass stopped before missing-file reconciliation."""
+
+
+def _name_patterns(patterns) -> tuple[str, ...]:
+    if not isinstance(patterns, (list, tuple)) or len(patterns) > 32:
+        raise ValueError("Supply at most 32 filename patterns per filter")
+    for pattern in patterns:
+        if (not isinstance(pattern, str) or not pattern.strip() or len(pattern) > 255
+                or any(char in pattern for char in ("/", "\\", "\0"))):
+            raise ValueError("Expected a nonblank filename glob of at most 255 characters "
+                             "without path separators or NUL")
+    return tuple(patterns)
+
+
+@dataclass(frozen=True)
+class _NameFilter:
+    include: tuple[str, ...]
+    exclude: tuple[str, ...]
+
+    def matches(self, name: str) -> bool:
+        included = not self.include or any(fnmatchcase(name, p) for p in self.include)
+        return included and not any(fnmatchcase(name, p) for p in self.exclude)
 
 
 def _check_cancel(cancel_event) -> None:
@@ -326,6 +348,7 @@ def _scan_one(
     cancel_event=None, progress: Callable[[dict], None] | None = None,
     max_candidates: int | None = None, resume_after: str | None = None,
     inventory_cache: dict | None = None,
+    name_filter: _NameFilter | None = None,
 ) -> dict:
     source_id = source["source_id"]
     summary = {
@@ -347,6 +370,9 @@ def _scan_one(
         "complete": False,
         "resume_after": resume_after,
     }
+
+    if name_filter:
+        summary.update(filtered_out=0, deferred=0, filter_complete=False)
 
     def stop_for_source_fault(exc: OSError) -> dict:
         if inventory_cache is not None:
@@ -391,6 +417,10 @@ def _scan_one(
     owned = [candidate for candidate in candidates if _owner_for(candidate.path, all_sources) == source_id]
     summary["overlap_skipped"] = len(candidates) - len(owned) if resume_after is None else 0
     all_candidate_paths = {str(candidate.path) for candidate in candidates}
+    if name_filter:
+        selected = [item for item in owned if name_filter.matches(item.path.name)]
+        summary["filtered_out"] = len(owned) - len(selected)
+        owned = selected
     start = bisect_right([str(candidate.path) for candidate in owned], resume_after or "")
     page = owned[start:start + max_candidates] if max_candidates is not None else owned[start:]
     has_more = start + len(page) < len(owned)
@@ -400,7 +430,20 @@ def _scan_one(
             "SELECT source_entries.*,assets.sha256 AS asset_sha256 "
             "FROM source_entries LEFT JOIN assets USING(asset_id)"
         )]
+        if name_filter:
+            # Direct indexing can create an asset without a scanner observation.
+            unresolved_paths = {row[0] for row in db.execute(
+                "SELECT a.current_path FROM assets a LEFT JOIN source_entries e "
+                "ON e.current_path=a.current_path "
+                "WHERE a.source_id IS NOT ? OR e.asset_id IS NOT a.asset_id", (source_id,)
+            )}
     entries_by_path = {entry["current_path"]: entry for entry in entries}
+    # Both rename proofs require equal byte sizes. Leave possible destinations
+    # unobserved so the next full pass can still match them to their old UUID.
+    if name_filter:
+        absent_sizes = {entry["byte_size"] for entry in entries
+                        if entry["source_id"] == source_id
+                        and entry["current_path"] not in all_candidate_paths}
     candidate_identity_counts = Counter(
         candidate.file_identity for candidate in owned if candidate.file_identity is not None
     )
@@ -451,7 +494,15 @@ def _scan_one(
         path_text = str(candidate.path)
         entry = entries_by_path.get(path_text)
 
-        if entry is None:
+        if name_filter:
+            # Only a full pass may transfer ownership or restore missing rows.
+            if (path_text in unresolved_paths
+                    or (entry is None and candidate.byte_size in absent_sizes)
+                    or (entry is not None and (entry["source_id"] != source_id
+                                               or entry["disposition"] == "missing"))):
+                summary["deferred"] += 1
+                continue
+        elif entry is None:
             if candidate.file_identity is not None:
                 matches = absent_matches(identity_entries.get(
                     (candidate.file_identity, candidate.fingerprint), ()
@@ -670,6 +721,11 @@ def _scan_one(
             raise FileNotFoundError("Source root changed before reconciliation")
     except OSError as exc:
         return stop_for_source_fault(exc)
+    if name_filter:
+        # No missing reconciliation, first-pass transition or full-scan timestamp.
+        _set_health(database, source_id, "paused", source["health_detail"])
+        summary.update(health="paused", filter_complete=True)
+        return summary
     with connect(database) as db:
         for entry in db.execute(
             "SELECT current_path,asset_id,disposition FROM source_entries "
@@ -713,10 +769,19 @@ def scan_sources(
     max_candidates: int | None = None,
     resume_after: str | None = None,
     inventory_cache: dict | None = None,
+    include_names: tuple[str, ...] | list[str] = (),
+    exclude_names: tuple[str, ...] | list[str] = (),
 ) -> dict:
-    """Observe configured sources once; callers schedule later passes or watchers."""
+    """Observe sources once. Filename globs select a partial, single-source pass."""
     with connect(database) as db:
         require_original_access(db)
+    includes, excludes = _name_patterns(include_names), _name_patterns(exclude_names)
+    name_filter = _NameFilter(includes, excludes) if includes or excludes else None
+    if name_filter:
+        if source_id is None:
+            raise ValueError("Filename filters require --source-id")
+        if max_candidates is not None or inventory_cache is not None or resume_after is not None:
+            raise ValueError("Filtered scans cannot use paging or a resume cursor")
     if (
         not isinstance(quiet_seconds, (int, float))
         or not math.isfinite(quiet_seconds)
@@ -743,6 +808,9 @@ def scan_sources(
         if not sources:
             raise ValueError(f"Unknown source: {source_id}")
     enabled = [source for source in sources if source["enabled"]]
+    if name_filter and (not enabled or enabled[0]["health"] != "paused"):
+        raise ValueError("Filename filters require an enabled, paused source. "
+                         "Run a full scan to recover from a source fault.")
     results = []
     for source in enabled:
         if cancel_event is not None and cancel_event.is_set():
@@ -750,7 +818,9 @@ def scan_sources(
         result = _scan_one(database, source, int(quiet_seconds * 1_000_000_000),
                            now_ns, cancel_event=cancel_event, progress=progress,
                            max_candidates=max_candidates, resume_after=resume_after,
-                           inventory_cache=inventory_cache)
+                           inventory_cache=inventory_cache, name_filter=name_filter)
+        if name_filter:
+            result["resume_after"] = None
         results.append(result)
         if result["canceled"]:
             break
@@ -758,9 +828,14 @@ def scan_sources(
         "indexed", "updated", "renamed", "pending", "ignored_existing",
         "unchanged", "unsupported", "missing", "overlap_skipped",
     )
+    if name_filter:
+        numeric += ("filtered_out", "deferred")
     totals = {key: sum(result[key] for result in results) for key in numeric}
     totals["errors"] = sum(len(result["errors"]) for result in results)
-    return {"sources": results, "totals": totals,
-            "canceled": bool(cancel_event is not None and cancel_event.is_set()),
-            "complete": all(source["complete"] for source in results) if results else False,
-            "resume_after": results[-1]["resume_after"] if results else resume_after}
+    report = {"sources": results, "totals": totals,
+              "canceled": bool(cancel_event is not None and cancel_event.is_set()),
+              "complete": all(source["complete"] for source in results) if results else False,
+              "resume_after": results[-1]["resume_after"] if results else resume_after}
+    if name_filter:
+        report.update(filtered=True, filter_complete=bool(results and results[0]["filter_complete"]))
+    return report

@@ -39,6 +39,44 @@ path still identifies the same fingerprint. A producer that pauses longer than
 the quiet interval can still look complete; decoder validation and later watcher
 event handling remain independent safeguards.
 
+## Filtering one CLI pass
+
+Use the source ID from `list-sources` to process selected files in an enabled
+source whose health is `paused`. For example, to process PNG and JPEG files
+except those named with a `draft-` prefix, run the following command twice,
+allowing the quiet interval to elapse between runs.
+
+```sh
+python -m artarchivist scan-sources catalog.sqlite3 --source-id SOURCE_UUID \
+  --include-name '*.png' --include-name '*.jpg' --exclude-name 'draft-*'
+```
+
+The scanner applies case-sensitive shell globs (`*`, `?`, `[abc]`) to the
+filename at any depth within the registered scan scope. Quote patterns so
+the shell passes them through. Any include match qualifies, or all names
+qualify if no includes are supplied. Exclusions win. Each option accepts
+up to 32 patterns of 1–255 characters each. Blank patterns, path separators
+and NUL are rejected.
+
+The options apply only to this invocation. They do not change registration,
+Qt scans, gallery visibility or access permissions. The scanner still
+enumerates the tree and reads file attributes to determine ownership and
+possible renames. It skips content reads and observations for excluded files.
+Filtering a nested source never gives an enclosing source its files.
+
+- `filtered_out` counts owned files skipped by name. `deferred` counts matches
+  left for a full scan, including ownership changes, standalone assets,
+  returning missing entries and new paths the same size as an absent observation.
+  Deferring even unrelated same-size files preserves possible rename matches.
+- A finished partial pass reports `filtered: true`, `filter_complete: true`
+  and `complete: false`. It keeps selected observations, skips all missing-file
+  reconciliation and leaves the last full scan time and first-scan policy
+  unchanged. Omitted files keep their last known state.
+- Cancellation and source faults leave `filter_complete` false. Start a fresh
+  pass after cancellation. Use an unfiltered scan to recover source health,
+  reconcile deferred paths and complete the initial scan. Filtered scans do
+  not support paging or resume cursors.
+
 ## Overlaps and filesystem changes
 
 When enabled source roots overlap, the source with the most path components owns
