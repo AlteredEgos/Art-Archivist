@@ -75,10 +75,6 @@ failures emit a JSON error on stderr and exit with status 1.
   matching size/mtime observations separated by the requested quiet interval and
   a successful read. Run it again later to advance pending files. Overlapping
   roots assign each path to the most-specific enabled source.
-- To process selected filenames for one pass, use `scan-sources` with
-  `--source-id SOURCE_UUID --include-name '*.png' --exclude-name 'draft*'`.
-  Repeat the filters on the next pass to advance matching files. Run without
-  filters for [full reconciliation](docs/source-scanning-prototype.md#filtering-one-cli-pass).
 - External in-place writes reset the quiet interval, then update the same asset
   as `needs_review`. A unique rename match uses stable filesystem identity when
   available, with an unchanged-file SHA-256 fallback for platforms that do not
@@ -90,6 +86,11 @@ failures emit a JSON error on stderr and exit with status 1.
   and scan eligibility.
 - `inspect-zip` preserves original member paths, suggests ASCII names based on
   signature hints, and reports blocked entries. It never extracts content.
+
+To process selected filenames for one pass, use `scan-sources` with
+`--source-id SOURCE_UUID --include-name '*.png' --exclude-name 'draft*'`.
+Repeat the filters on the next pass to advance matching files. Run without
+filters for [full reconciliation](docs/source-scanning-prototype.md#filtering-one-cli-pass).
 
 Signatures currently cover PNG, JPEG, GIF, WebP, and selected MP4 brands. A
 signature is **not** a successful decoder validation: truncated or malformed media
