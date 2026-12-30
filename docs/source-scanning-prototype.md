@@ -41,9 +41,13 @@ event handling remain independent safeguards.
 
 ## Overlaps and filesystem changes
 
-When enabled source roots overlap, the source with the most path components owns
-the file. A disabled source does not participate. This rule is deterministic
-regardless of scan order and prevents duplicate Inbox entries.
+When enabled source roots overlap, the most specific root whose scan scope
+includes the file owns it. Recursive sources include descendants; folder-only
+sources include direct files but do not shadow deeper descendants of a recursive
+parent. A disabled source does not participate. This rule is deterministic
+regardless of scan order and prevents duplicate Inbox entries. Choose the scope
+at registration in the Qt source options (or use the CLI's `--non-recursive`).
+Existing source scope is not edited by this dialog.
 
 Directory symlinks and file symlinks are skipped. Exact-hash duplicates at
 different normal paths remain separate assets. An external rename within the

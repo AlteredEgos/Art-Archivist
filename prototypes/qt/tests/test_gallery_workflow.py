@@ -9,13 +9,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
-from artarchivist.catalog import initialize
+from artarchivist.catalog import initialize, list_assets
 from artarchivist.sources import add_source, list_sources
 from artarchivist.thumbnail import thumbnail_for
 from prototypes.qt.tests.thumbnail_fixture import isolate_thumbnail_authority
 from prototypes.qt.app import GalleryWindow, LibraryLauncher
+from prototypes.qt.source_registration import SourceRegistrationDialog
 from prototypes.qt.tests.gallery_wait import (
     close_window_and_wait, wait_for_generation_after, wait_for_initial_generation,
     wait_for_gateway_condition, wait_for_review_write, wait_for_selected_asset,
@@ -63,10 +64,16 @@ class GalleryWorkflowTests(unittest.TestCase):
         self.assertIsNotNone(window)
         self.addCleanup(close_window_and_wait, window, self.app)
         wait_for_startup_validation(window)
+        def choose_options(dialog):
+            self.assertTrue(dialog.recursive_box.isChecked())
+            self.assertEqual(dialog.policy_box.currentData(), "inbox")
+            dialog.policy_box.setCurrentIndex(dialog.policy_box.findData("ignore_until_modified"))
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+            return dialog.result()
+
         with patch("prototypes.qt.app.QFileDialog.getExistingDirectory",
-                   return_value=str(self.art)), patch(
-                       "prototypes.qt.app.QInputDialog.getItem",
-                       return_value=("Ignore Until Modified", True)):
+                   return_value=str(self.art)), patch.object(
+                       SourceRegistrationDialog, "exec", choose_options):
             window._add_source_dialog()
         wait_for_gateway_condition(
             window,
@@ -77,7 +84,63 @@ class GalleryWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(list_sources(created)[0]["existing_file_policy"],
                          "ignore_until_modified")
+        self.assertTrue(list_sources(created)[0]["recursive"])
         self.assertEqual(window.source_box.currentData(), list_sources(created)[0]["source_id"])
+
+    def test_folder_only_registration_persists_and_scans_direct_files(self):
+        window = GalleryWindow(self.db, enable_thumbnails=False,
+                               cache_root=self.root / "thumbs",
+                               private_root=self.root / "private")
+        self.addCleanup(close_window_and_wait, window, self.app)
+        window.show()
+        wait_for_startup_validation(window)
+        other = self.root / "new-source"
+        nested = other / "nested"
+        nested.mkdir(parents=True)
+        Image.new("RGB", (16, 16), "blue").save(other / "direct.png")
+        Image.new("RGB", (16, 16), "red").save(nested / "nested.png")
+
+        def choose_options(dialog):
+            dialog.recursive_box.setChecked(False)
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+            return dialog.result()
+
+        with patch("prototypes.qt.app.QFileDialog.getExistingDirectory",
+                   return_value=str(other)), patch.object(
+                       SourceRegistrationDialog, "exec", choose_options):
+            window._add_source_dialog()
+        wait_for_gateway_condition(
+            window,
+            lambda: window.scan_status.text().startswith("Source added.")
+            and len(list_sources(self.db)) == 2,
+            description="folder-only source added",
+        )
+        source = next(record for record in list_sources(self.db)
+                      if record["root_path"] == str(other.resolve()))
+        self.assertFalse(source["recursive"])
+        self.assertEqual(window.source_box.currentData(), source["source_id"])
+        self.assertIn("folder only", window.source_box.currentText())
+        window.start_source_scan()
+        worker = window.scan_worker
+        self.assertIsNotNone(worker)
+        self.assertTrue(self.spin_until(worker.isFinished))
+        self.assertEqual([Path(asset["current_path"]).name
+                          for asset in list_assets(self.db)], ["direct.png"])
+        self.assertTrue((nested / "nested.png").is_file())
+
+        def cancel_options(dialog):
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel).click()
+            return dialog.result()
+
+        canceled = self.root / "canceled-source"
+        canceled.mkdir()
+        with patch("prototypes.qt.app.QFileDialog.getExistingDirectory",
+                   return_value=str(canceled)), patch.object(
+                       SourceRegistrationDialog, "exec", cancel_options), patch.object(
+                       window, "_mutate_catalog") as mutate:
+            window._add_source_dialog()
+            mutate.assert_not_called()
+        self.assertEqual(len(list_sources(self.db)), 2)
 
     def test_late_source_add_reply_preserves_changed_and_returned_user_choice(self):
         window = GalleryWindow(self.db, enable_thumbnails=False,
