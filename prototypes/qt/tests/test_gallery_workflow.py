@@ -181,6 +181,12 @@ class GalleryWorkflowTests(unittest.TestCase):
             window, lambda: window.source_box.findData(self.source['source_id']) >= 0,
             description='source list before scan',
         )
+        # Start cold at 192. A completed 144 px default or background preview
+        # can otherwise satisfy the resized request without writing a 192 px file.
+        if window.preparation is not None:
+            window.preparation.stop()
+        window.size_box.setCurrentIndex(window.size_box.findData(192))
+        self.assertEqual(window.delegate.cell_size, 192)
         window.source_box.setCurrentIndex(1)
         previous_generation = window.model._generation
         window.start_source_scan()
@@ -202,12 +208,18 @@ class GalleryWorkflowTests(unittest.TestCase):
         wait_for_selected_asset(window, asset['asset_id'], row=0)
         self.assertIn("provenance", window.detail.toPlainText())
         self.assertIn("fictional-art", window.detail.toPlainText())
-        window.size_box.setCurrentIndex(window.size_box.findData(192))
-        self.assertEqual(window.delegate.cell_size, 192)
         window.thumbnails.lookup(asset, 192)
         self.assertTrue(self.spin_until(lambda: window.thumbnails.lookup(asset, 192)[0] is not None))
+        result = window.thumbnails.results[window.thumbnails.key(asset, 192)]
+        self.assertEqual((result.requested_edge, result.cache_edge), (192, 192))
         self.assertTrue(thumbnail_for(self.db, asset["asset_id"], self.root / "thumbs",
                                       max_edge=192)["cache_hit"])
+        # Resize after publication and verify that a warm smaller tier is reused.
+        window.size_box.setCurrentIndex(window.size_box.findData(224))
+        self.assertEqual(window.delegate.cell_size, 224)
+        self.assertTrue(self.spin_until(lambda: window.thumbnails.lookup(asset, 224)[0] is not None))
+        result = window.thumbnails.results[window.thumbnails.key(asset, 224)]
+        self.assertEqual((result.requested_edge, result.cache_edge), (224, 192))
         window.refresh_duplicates()
         wait_for_gateway_condition(window, lambda: window.duplicates_list.count() == 1,
                                    description='duplicate list publication')
