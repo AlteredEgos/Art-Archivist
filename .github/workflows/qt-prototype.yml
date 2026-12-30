@@ -13,6 +13,7 @@ permissions:
   contents: read
 jobs:
   test-benchmark-package:
+    name: Qt test and package (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
