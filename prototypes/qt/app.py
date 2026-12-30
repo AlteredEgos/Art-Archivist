@@ -32,6 +32,7 @@ from PySide6.QtCore import (
     QPersistentModelIndex,
     QPoint,
     QRect,
+    QSignalBlocker,
     QSize,
     Qt,
     QThread,
@@ -2583,6 +2584,16 @@ class GalleryFilterPicker(QWidget):
         self.feedback.setWordWrap(True)
         self.feedback.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.feedback.setAccessibleName(f"Gallery {kind} lookup status")
+        self.entity_type_box = None
+        if kind == "entity":
+            self.entity_type_box = QComboBox()
+            self.entity_type_box.setAccessibleName("Entity suggestion type")
+            self.entity_type_box.setToolTip("Limit suggestions by type. Choose a result to filter the gallery.")
+            self.entity_type_box.addItem("All types", None)
+            for entity_type in metadata.ENTITY_TYPES:
+                self.entity_type_box.addItem(entity_type, entity_type)
+            self.entity_type_box.currentIndexChanged.connect(
+                lambda: self._edited(self.text.text(), browse=True))
         row = QHBoxLayout()
         row.addWidget(self.text, 2)
         row.addWidget(self.browse)
@@ -2611,7 +2622,7 @@ class GalleryFilterPicker(QWidget):
                 return True
         return super().eventFilter(watched, event)
 
-    def _edited(self, value):
+    def _edited(self, value, *, browse=False):
         self.selected_id = None
         self.selected_label = ""
         self._epoch += 1
@@ -2620,7 +2631,7 @@ class GalleryFilterPicker(QWidget):
         self.results.clear()
         self.results.hide()
         self.changed.emit()
-        if value:
+        if value or browse:
             self.feedback.setText("Resolve a canonical choice before Apply.")
             self._request(None)
         else:
@@ -2628,6 +2639,9 @@ class GalleryFilterPicker(QWidget):
             self.feedback.setText("All")
 
     def clear_choice(self):
+        if self.entity_type_box is not None:
+            with QSignalBlocker(self.entity_type_box):
+                self.entity_type_box.setCurrentIndex(0)
         self._epoch += 1
         self.selected_id = None
         self.selected_label = ""
@@ -2687,8 +2701,9 @@ class GalleryFilterPicker(QWidget):
             category, operation, args = RequestClass.SOURCE, "sources", (prefix, cursor)
         else:
             category, operation = RequestClass.TAXONOMY, "taxonomy"
+            entity_type = self.entity_type_box.currentData() if self.entity_type_box is not None else None
             args = (LookupKind.TAG if self.kind == "tag" else LookupKind.ENTITY,
-                    prefix, cursor, None)
+                    prefix, cursor, entity_type)
 
         def received(reply):
             if not qt_is_valid(self) or epoch != self._epoch:
@@ -2706,13 +2721,14 @@ class GalleryFilterPicker(QWidget):
             page = reply.value
             self.results.clear()
             for record in page.rows:
-                label = record["name"] or "[unavailable: missing catalog label]"
+                lookup_text = record["name"] or "[unavailable: missing catalog label]"
+                label = lookup_text
                 if self.kind == "entity":
                     label += f" · {record['entity_type'] or '[unavailable category]'}"
-                # Keep the source hint out of the prefix used by Browse and More.
+                # Browse and More need the name without the type or source hint.
                 hint = record.get("location_hint") if self.kind == "source" else None
                 item = QListWidgetItem(f"{label} · {hint}" if hint else label)
-                item.setData(Qt.ItemDataRole.UserRole, (record["id"], label))
+                item.setData(Qt.ItemDataRole.UserRole, (record["id"], lookup_text))
                 item.setToolTip(f"Canonical ID: {record['id']}")
                 item.setFlags(item.flags() if record["selectable"] else
                               item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
@@ -3049,7 +3065,11 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                               ("Assigned tag", self.gallery_tag_picker),
                               ("Assigned entity", self.gallery_entity_picker)):
             column = QVBoxLayout()
-            column.addWidget(QLabel(label))
+            header = QHBoxLayout()
+            header.addWidget(QLabel(label))
+            if picker.entity_type_box is not None:
+                header.addWidget(picker.entity_type_box)
+            column.addLayout(header)
             column.addWidget(picker)
             canonical_filters_row.addLayout(column, 1)
         filter_actions_row = QHBoxLayout()
@@ -3208,6 +3228,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                         self.gallery_source_picker.more, self.gallery_source_picker.clear_button,
                         self.gallery_tag_picker.text, self.gallery_tag_picker.browse,
                         self.gallery_tag_picker.more, self.gallery_tag_picker.clear_button,
+                        self.gallery_entity_picker.entity_type_box,
                         self.gallery_entity_picker.text, self.gallery_entity_picker.browse,
                         self.gallery_entity_picker.more, self.gallery_entity_picker.clear_button,
                         self.apply_filters_button, self.clear_filters_button,
