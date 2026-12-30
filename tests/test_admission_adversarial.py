@@ -141,7 +141,8 @@ class AdversarialAdmissionTests(unittest.TestCase):
 
     def cleanup_children(self):
         # Always release blocked harness participants, then contain only these children.
-        for process, pipe, barrier in self.children:
+        while self.children:
+            process, pipe, barrier = self.children.pop()
             try:
                 barrier.abort()
                 if process.is_alive():
@@ -309,7 +310,12 @@ class AdversarialAdmissionTests(unittest.TestCase):
     def test_create_race_third_opener_and_independent_existing_owner(self):
         for reverse in (False, True):
             with self.subTest(reverse=reverse):
-                self.assert_create_race(reverse)
+                # A failed probe can leave the creator waiting for a command
+                # while it holds the next case's parent-directory lock.
+                try:
+                    self.assert_create_race(reverse)
+                finally:
+                    self.cleanup_children()
 
     def assert_create_race(self, reverse):
         missing = self.root / f"missing-{reverse}.sqlite3"
