@@ -14,7 +14,7 @@ import unittest
 from artarchivist.catalog import initialize
 from artarchivist.curation import FavoriteFilter, RatingFilter, RatingMode
 from artarchivist.gallery_query import (
-    GalleryOrder, GalleryQuery, LookupKind, StaleFilter, StaleTarget, ViewChanged,
+    CharacterFilter, GalleryOrder, GalleryQuery, LookupKind, StaleFilter, StaleTarget, ViewChanged,
     PAGE_SIZE, OVERFLOW_TEXT, compile_query, count_first_page, detail_for_asset,
     later_page, lookup_sources, lookup_taxonomy, normalize_lookup_text,
     rank_for_asset,
@@ -135,6 +135,7 @@ class GalleryQueryTests(unittest.TestCase):
                        {"path_text": "x" * 513}, {"path_text": "bad\x00path"},
                        {"duplicate_digest": "x" * 257},
                        {"rating": "five"}, {"favorite": "favorites"},
+                       {"character": "assigned"}, {"character": None}, {"character": True},
                        {"collection_id": "collection-1"},
                        {"order": GalleryOrder.MANUAL_COLLECTION}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
@@ -233,6 +234,43 @@ class GalleryQueryTests(unittest.TestCase):
         self.assertEqual(self._first(GalleryQuery(rating=RatingFilter(RatingMode.UNRATED))).token.count, 1)
         self.assertEqual(self._first(GalleryQuery(rating=RatingFilter(RatingMode.AT_LEAST, 4))).token.count, 3)
         self.assertEqual(self._first(GalleryQuery(favorite=FavoriteFilter.NOT_FAVORITES)).token.count, 1)
+
+    def test_character_assignment_counts_assets_and_intersects_exact_entities(self):
+        self.writer.execute(
+            "INSERT INTO entities(entity_id,entity_type,name,normalized_name) "
+            "VALUES('second','Character','Finch','finch')")
+        self.writer.executemany("INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,?)",
+                                (("asset-0", "second"), ("asset-0", "entity-artist")))
+        self.writer.commit()
+        assigned = GalleryQuery(character=CharacterFilter.ASSIGNED)
+        unassigned = assigned.with_facets(character=CharacterFilter.UNASSIGNED)
+        for query, expected in (
+                (assigned, ["asset-0", "asset-2"]),
+                (unassigned, ["asset-1", "asset-3"]),
+                (assigned.with_facets(entity_id="entity-artist"), ["asset-0"]),
+                (unassigned.with_facets(entity_id="entity-artist"), ["asset-1"]),
+                (unassigned.with_facets(entity_id="entity-character"), [])):
+            with self.subTest(query=query):
+                first = self._first(query)
+                self.assertEqual(first.token.count, len(expected))
+                self.assertEqual([row["asset_id"] for row in first.rows], expected)
+
+    def test_character_filter_preserves_manual_order_and_filtered_rank(self):
+        self.writer.execute("UPDATE collection_members SET position=2 WHERE asset_id='asset-0'")
+        self.writer.execute("INSERT INTO collection_members(collection_id,asset_id,position) "
+                            "VALUES('collection-1','asset-1',1)")
+        self.writer.commit()
+        manual = GalleryQuery(collection_id="collection-1", order=GalleryOrder.MANUAL_COLLECTION)
+        query = manual.with_facets(character=CharacterFilter.ASSIGNED)
+        first = self._first(query)
+        self.assertEqual([row["asset_id"] for row in first.rows], ["asset-2", "asset-0"])
+        with snapshot(self.reader, self.path) as context:
+            for asset_id, expected in (("asset-0", 1), ("asset-1", None)):
+                rank = rank_for_asset(self.reader, context, query, first.token,
+                                      self.incarnation, 1, asset_id)
+                self.assertEqual(rank.row, expected)
+        self.assertIs(manual.character, CharacterFilter.ALL)
+        self.assertEqual(query.clear_filters(), manual)
 
     def test_valid_zero_missing_selected_id_and_collection_clear(self):
         zero = self._first(GalleryQuery(tag_id="tag-empty", entity_id="entity-empty"))
