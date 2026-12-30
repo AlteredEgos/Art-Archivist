@@ -70,11 +70,13 @@ failures emit a JSON error on stderr and exit with status 1.
   images do not leave a cache entry, and cache corruption triggers regeneration.
 - `add-source` requires an explicit existing-file policy: `inbox`, `reviewed`,
   or `ignore_until_modified`. Sources may be registered while offline. Recursive
-  scans skip symlinks.
+  scans skip symlinks. Use `--non-recursive` or uncheck Include subfolders
+  in the desktop dialog to limit discovery to direct files.
 - `scan-sources` performs one observation pass. A file is indexed only after two
   matching size/mtime observations separated by the requested quiet interval and
   a successful read. Run it again later to advance pending files. Overlapping
-  roots assign each path to the most-specific enabled source.
+  roots assign each path to the most-specific enabled source whose scan scope
+  includes it.
 - External in-place writes reset the quiet interval, then update the same asset
   as `needs_review`. A unique rename match uses stable filesystem identity when
   available, with an unchanged-file SHA-256 fallback for platforms that do not

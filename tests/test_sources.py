@@ -233,6 +233,29 @@ class SourcePrototypeTests(unittest.TestCase):
                  if source["source_id"] == child_source["source_id"])["enabled"]
         )
 
+    def test_nonrecursive_child_does_not_shadow_recursive_parent_descendants(self):
+        parent = self.root / "art"
+        child = parent / "renders"
+        deep = child / "archive"
+        deep.mkdir(parents=True)
+        direct_file = child / "direct.png"
+        deep_file = deep / "deep.png"
+        direct_file.write_bytes(PNG + b"direct")
+        deep_file.write_bytes(PNG + b"deep")
+        parent_source = add_source(self.db, parent)
+        child_source = add_source(self.db, child, recursive=False)
+
+        for moment in (0, 2 * SECOND):
+            scan_sources(self.db, source_id=parent_source["source_id"], now_ns=moment)
+            scan_sources(self.db, source_id=child_source["source_id"], now_ns=moment)
+
+        by_name = {Path(asset["current_path"]).name: asset for asset in list_assets(self.db)}
+        self.assertEqual(set(by_name), {"direct.png", "deep.png"})
+        self.assertEqual(by_name["direct.png"]["source_id"], child_source["source_id"])
+        self.assertEqual(by_name["deep.png"]["source_id"], parent_source["source_id"])
+        self.assertFalse(next(source for source in list_sources(self.db)
+                              if source["source_id"] == child_source["source_id"])["recursive"])
+
     def test_offline_and_permission_denied_are_source_health_not_deletion(self):
         missing = add_source(
             self.db, self.root / "disconnected", name="NAS",

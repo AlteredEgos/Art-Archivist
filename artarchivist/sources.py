@@ -231,6 +231,7 @@ def _owner_for(path: Path, sources: list[dict]) -> str | None:
         (len(Path(source["root_path"]).parts), source["source_id"])
         for source in sources
         if source["enabled"] and _contains(Path(source["root_path"]), path)
+        and (source["recursive"] or path.parent == Path(source["root_path"]))
     ]
     return max(matches)[1] if matches else None
 
