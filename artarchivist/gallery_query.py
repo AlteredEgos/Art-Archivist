@@ -39,6 +39,7 @@ class GalleryOrder(str, Enum):
     FILENAME_DESC = "filename_desc"
     RATING_HIGH = "rating_high"
     RATING_LOW = "rating_low"
+    CHARACTER_ASC = "character_asc"
 
 
 class LookupKind(str, Enum):
@@ -211,6 +212,13 @@ def compile_query(query: GalleryQuery) -> CompiledQuery:
         sort_sql = "COALESCE(-assets.rating,1)"
     elif query.order is GalleryOrder.RATING_LOW:
         sort_sql = "COALESCE(assets.rating,6)"
+    elif query.order is GalleryOrder.CHARACTER_ASC:
+        # Start with this asset's assignments, even when the catalog has many
+        # characters. A prefix puts unassigned assets last with a non-null key
+        # shared by page ordering and rank comparisons.
+        sort_sql = ("COALESCE('0' || (SELECT MIN(e.normalized_name) "
+                    "FROM asset_entities AS ae CROSS JOIN entities AS e ON e.entity_id=ae.entity_id "
+                    "WHERE ae.asset_id=assets.asset_id AND e.entity_type='Character'), '1') COLLATE BINARY")
     for field, value in (("workflow_state", query.state), ("source_id", query.source_id),
                          ("media_type", query.media_type)):
         if value is not None:

@@ -123,6 +123,30 @@ class GalleryFilterWindowTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_character_sort_applies_with_favorites_using_first_canonical_character(self):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        with connect(self.database) as db:
+            db.execute("UPDATE assets SET favorite=1 WHERE asset_id <= 'generated-0003'")
+        artist = metadata.create_entity(self.database, "Artist", "Aaron")["entity_id"]
+        birch = metadata.create_entity(self.database, "Character", "Birch")["entity_id"]
+        zinnia = metadata.create_entity(self.database, "Character", "Zinnia")["entity_id"]
+        alder = metadata.create_entity(self.database, "Character", "alder")["entity_id"]
+        metadata.add_entity_alias(self.database, birch, "Abel")
+        for number, entity in ((0, artist), (1, birch), (2, zinnia), (2, alder), (3, alder)):
+            metadata.assign_entity(self.database, f"generated-{number:04}", entity)
+
+        favorites = self.window.favorite_filter_box
+        favorites.setCurrentIndex(favorites.findData(curation.FavoriteFilter.FAVORITES))
+        sort = self.window.sort_box
+        sort.setCurrentIndex(sort.findData(GalleryOrder.CHARACTER_ASC.value))
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.order is GalleryOrder.CHARACTER_ASC)
+        self.assertIs(model._query.favorite, curation.FavoriteFilter.FAVORITES)
+        self.assertEqual(model.rowCount(), 4)
+        self.assertEqual([model.asset_at(i)["asset_id"] for i in range(4)],
+                         ["generated-0002", "generated-0003", "generated-0001", "generated-0000"])
+
     def test_library_sort_survives_manual_collection_round_trip(self):
         self.until(lambda: self.window.model._actionable)
         model = self.window.model
