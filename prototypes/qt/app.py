@@ -2554,6 +2554,7 @@ class GalleryFilterPicker(QWidget):
         self.client, self.kind = client, kind
         self.selected_id = None
         self.selected_label = ""
+        self.unresolved = False
         self._epoch = 0
         self._cursor = None
         self._loading = False
@@ -2610,7 +2611,7 @@ class GalleryFilterPicker(QWidget):
             if event.key() == Qt.Key.Key_Escape:
                 if self.results.isVisible():
                     self.results.hide()
-                elif self.selected_id is None and self.text.text():
+                elif self.unresolved:
                     self.clear_choice()
                 else:
                     return False
@@ -2623,6 +2624,8 @@ class GalleryFilterPicker(QWidget):
         return super().eventFilter(watched, event)
 
     def _edited(self, value, *, browse=False):
+        # Changing type invalidates a choice even if Browse used an empty prefix.
+        self.unresolved = bool(value) or (browse and (self.selected_id is not None or self.unresolved))
         self.selected_id = None
         self.selected_label = ""
         self._epoch += 1
@@ -2645,6 +2648,7 @@ class GalleryFilterPicker(QWidget):
         self._epoch += 1
         self.selected_id = None
         self.selected_label = ""
+        self.unresolved = False
         self._cursor = None
         self._loading = False
         self.text.blockSignals(True)
@@ -2665,6 +2669,7 @@ class GalleryFilterPicker(QWidget):
         self.text.blockSignals(True)
         self.text.setText(label if lookup_text is None else lookup_text)
         self.text.blockSignals(False)
+        self.unresolved = identifier is None and bool(self.text.text())
         self.results.hide()
         self.more.setEnabled(False)
         self.feedback.setText(f"Selected {label}" if identifier is not None else "All")
@@ -2756,6 +2761,13 @@ class GalleryFilterPicker(QWidget):
         if item is None or not bool(item.flags() & Qt.ItemFlag.ItemIsEnabled):
             return
         identifier, lookup_text = item.data(Qt.ItemDataRole.UserRole)
+        if self.kind == "entity":
+            # Canonical labels may exceed the prefix limit before or after case folding.
+            try:
+                prefix = normalize_lookup_text(lookup_text)
+                normalize_lookup_text(prefix)  # The worker validates the normalized prefix.
+            except ValueError:
+                lookup_text = self.text.text()
         self.set_choice(identifier, item.text(), lookup_text=lookup_text)
         self.text.setFocus()
 
@@ -3352,7 +3364,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         for label, picker in (("tag", self.gallery_tag_picker),
                               ("entity", self.gallery_entity_picker),
                               ("gallery source", self.gallery_source_picker)):
-            if picker.text.text() and picker.selected_id is None:
+            if picker.unresolved:
                 raise ValueError(f"Resolve or clear the {label} picker before Apply")
         collection_id = self.model._collection_id
         return GalleryQuery(

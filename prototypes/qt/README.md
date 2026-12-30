@@ -164,6 +164,8 @@ to browse only character names and aliases. Choose a result and select **Apply
 filters** to see its artwork. The type limits suggestions only. Switching types
 keeps the search text and starts again on the first page. Choose a new result
 or clear the search before applying. **Clear** restores **All types**.
+If a selected name exceeds the search limit, the picker keeps your previous
+search text for **Browse** and displays the full selection below the field.
 
 The displayed assignment target remains fixed while the editor is open. Reopen
 it to target another card. Source images and sidecars remain read-only, and

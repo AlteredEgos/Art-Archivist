@@ -297,6 +297,59 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertIsNone(scope.currentData())
         self.assertEqual(picker.results.count(), 0)
 
+    def test_long_entity_keeps_short_alias_for_browse(self):
+        self._check_long_entity_browse("W" * 129, "Redw")
+
+    def test_long_entity_after_casefold_keeps_short_alias_for_browse(self):
+        self._check_long_entity_browse("ß" * 65, "Redw")
+
+    def test_long_entity_from_empty_browse_requires_resolution_after_type_change(self):
+        self._check_long_entity_browse("W" * 256, "")
+
+    def _check_long_entity_browse(self, name, prefix):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        identifier = metadata.create_entity(self.database, "Character", name)["entity_id"]
+        metadata.add_entity_alias(self.database, identifier, "Redwing")
+        with connect(self.database) as db:
+            db.execute("INSERT INTO asset_entities(asset_id,entity_id) VALUES('generated-0000',?)",
+                       (identifier,))
+        picker = self.window.gallery_entity_picker
+        scope = picker.entity_type_box
+        picker.text.setText(prefix)
+        scope.setCurrentIndex(scope.findData("Character"))
+        self.until(lambda: not picker._loading and picker.results.count() == 1)
+        QTest.keyClick(picker.text, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, identifier)
+        self.assertEqual(picker.selected_label, f"{name} · Character")
+        self.assertEqual(picker.text.text(), prefix)
+        picker.browse.click()
+        self.until(lambda: not picker._loading and picker.results.isVisible()
+                   and picker.results.count() == 1)
+        QTest.keyClick(picker.results, Qt.Key.Key_Return)
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.entity_id == identifier)
+        self.assertEqual(model.rowCount(), 1)
+
+        previous = model._generation
+        for kind in ("Artist", "Character"):
+            scope.setCurrentIndex(scope.findData(kind))
+            self.until(lambda: not picker._loading)
+            self.assertIsNone(picker.selected_id)
+            self.window.apply_filters_button.click()
+            self.assertEqual(model._generation, previous)
+            self.assertEqual(model._query.entity_id, identifier)
+        if prefix:
+            picker.clear_button.click()
+        else:
+            QTest.keyClick(picker.text, Qt.Key.Key_Escape)
+            self.assertFalse(picker.results.isVisible())
+            QTest.keyClick(picker.text, Qt.Key.Key_Escape)
+        self.assertIsNone(scope.currentData())
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model.rowCount() == 300)
+        self.assertIsNone(model._query.entity_id)
+
     def test_late_entity_page_cannot_replace_new_type_results(self):
         self.until(lambda: self.window.model._actionable)
         metadata.create_entity(self.database, "Character", "Robin")
