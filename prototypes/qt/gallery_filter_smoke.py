@@ -50,6 +50,15 @@ def _refuse_source_io(source_roots: tuple[Path, ...]):
         yield attempts
 
 
+def _startup_settled(window) -> bool:
+    # An empty queue can still have an active read or an undelivered reply.
+    # Snapshot discovery runs separately and checks source-root placement.
+    client = window.catalog_client
+    return (client.gateway.pending_count == 0 and not client._callbacks
+            and window._snapshot_initialization is None
+            and (window.snapshot_controller is None or window.snapshot_controller.idle))
+
+
 def run_gallery_filter_smoke(app, window_type, catalog: Path,
                              scratch: Path, source_roots: list[Path]) -> dict:
     """Exercise the packaged gateway and picker, returning fixed nonidentifying JSON."""
@@ -63,8 +72,8 @@ def run_gallery_filter_smoke(app, window_type, catalog: Path,
         _wait(app, lambda: window._startup_validated and window.model._actionable and
               window.model._token is not None and window.source_box.count() == 3,
               "source validation, list, count, and first page")
-        _wait(app, lambda: window.catalog_client.gateway.pending_count == 0,
-              "legacy startup work settled")
+        _wait(app, lambda: _startup_settled(window),
+              "catalog replies and snapshot discovery settled")
         model = window.model
         def labels():
             return [Path(model.asset_at(row)["current_path"]).name

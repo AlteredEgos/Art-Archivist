@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -166,6 +167,40 @@ class GalleryWorkflowTests(unittest.TestCase):
         wait_for_generation_after(window, previous_generation, expected_count=1,
                                   description='reviewed filter application')
         self.assertEqual(window.model.rowCount(), 1)
+
+    def test_filter_smoke_waits_for_source_placement_before_guarding_picker_io(self):
+        from artarchivist.snapshot_configuration import SnapshotConfiguration
+        from prototypes.qt.gallery_filter_smoke import _refuse_source_io, _startup_settled
+
+        entered, release = threading.Event(), threading.Event()
+        discover = SnapshotConfiguration.discover
+
+        def held_discovery(config):
+            entered.set()
+            if not release.wait(10):
+                raise AssertionError("Snapshot discovery was not released")
+            return discover(config)
+
+        with patch.object(SnapshotConfiguration, "discover", held_discovery):
+            window = GalleryWindow(self.db, cache_root=self.root / "thumbs",
+                                   private_root=self.root / "private")
+            self.addCleanup(close_window_and_wait, window, self.app)
+            window.show()
+            try:
+                self.assertTrue(self.spin_until(
+                    lambda: entered.is_set() and window.model._actionable
+                    and not window.catalog_client._callbacks
+                    and window.catalog_client.gateway.pending_count == 0, seconds=5))
+                self.assertFalse(_startup_settled(window))
+            finally:
+                release.set()
+            self.assertTrue(self.spin_until(lambda: _startup_settled(window)))
+            with _refuse_source_io((self.art,)) as attempts:
+                picker = window.gallery_source_picker
+                picker.browse.click()
+                self.assertTrue(self.spin_until(
+                    lambda: not picker._loading and picker.results.count() == 1))
+                self.assertEqual(attempts, [])
 
     def test_cancel_then_rescan_retains_work(self):
         window = GalleryWindow(self.db, cache_root=self.root / "thumbs",
