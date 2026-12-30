@@ -23,10 +23,10 @@ jobs:
     outputs:
       measure: ${{ steps.decision.outputs.measure }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 128
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
           cache: pip
@@ -40,10 +40,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 220
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
           cache: pip
@@ -59,7 +59,7 @@ jobs:
           --metrics transaction-exit-series.json
       - name: Retain bounded complete or incomplete diagnostic report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: transaction-exit-series-Windows-attempt-${{ github.run_attempt }}
           path: transaction-exit-series.json

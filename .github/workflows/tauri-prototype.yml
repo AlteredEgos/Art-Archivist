@@ -18,11 +18,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 'lts/*'
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -58,7 +58,7 @@ jobs:
         run: python -m benchmarks.generate_catalog benchmark.sqlite3
       - name: Build and benchmark unsigned release executable
         run: python -m prototypes.tauri.package --catalog benchmark.sqlite3 --metrics tauri-metrics.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: tauri-prototype-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -68,7 +68,7 @@ jobs:
           if-no-files-found: error
       - name: Preserve resolved native dependency versions
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: tauri-dependency-resolution-${{ runner.os }}-${{ runner.arch }}
           path: |

@@ -21,10 +21,10 @@ jobs:
     outputs:
       measure: ${{ steps.decision.outputs.measure }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 128
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
           cache: pip
@@ -43,8 +43,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 55 || 35 }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
           cache: pip
@@ -60,7 +60,7 @@ jobs:
           --metrics source-scan-profile-pair.json
       - name: Retain complete or incomplete aggregate pair report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: scan-characterization-${{ runner.os }}-pair-${{ matrix.pair }}-attempt-${{ github.run_attempt }}
           path: source-scan-profile-pair.json
@@ -71,14 +71,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
           cache: pip
       - run: python -m pip install -r requirements.txt
       - name: Download current-attempt pair reports into separate directories
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: scan-characterization-*-pair-*-attempt-${{ github.run_attempt }}
           path: characterization-pairs
@@ -94,7 +94,7 @@ jobs:
           --metrics source-scan-profile-series.json
       - name: Retain complete or incomplete series report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: scan-characterization-series-attempt-${{ github.run_attempt }}
           path: source-scan-profile-series.json
