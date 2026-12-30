@@ -1,5 +1,5 @@
 """Generated-fixture real-process admission races; no personal catalogs."""
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -140,22 +140,25 @@ class AdversarialAdmissionTests(unittest.TestCase):
         self.addCleanup(self.cleanup_children)
 
     def cleanup_children(self):
-        # Always release blocked harness participants, then contain only these children.
-        while self.children:
-            process, pipe, barrier = self.children.pop()
-            try:
-                barrier.abort()
-                if process.is_alive():
-                    pipe.close()
-                    process.terminate()
-                process.join(5)
-                if process.is_alive():
-                    process.kill()
-                    process.join(5)
-                pipe.close()
-                process.close()
-            except (OSError, ValueError):
-                pass
+        # LIFO: release the barriers first, then attempt every child and pipe
+        # even if one cleanup fails. Teardown can still see unreaped children.
+        with ExitStack() as cleanup:
+            for child in self.children:
+                cleanup.callback(child[1].close)
+                cleanup.callback(self.reap_child, child)
+            for barrier in {barrier for _, _, barrier in self.children}:
+                cleanup.callback(barrier.abort)
+
+    def reap_child(self, child):
+        process, _, _ = child
+        if process.is_alive():
+            process.terminate()
+        process.join(5)
+        if process.is_alive():
+            process.kill()
+            process.join(5)
+        process.close()
+        self.children.remove(child)
 
     def start(self, path=None, *, barrier=None, **kwargs):
         barrier = barrier or self.context.Barrier(2)
@@ -179,8 +182,12 @@ class AdversarialAdmissionTests(unittest.TestCase):
         process.join(5)
         self.assertEqual(process.exitcode, 0, "generated child did not exit cleanly")
 
-    def refused(self, result, cli=False):
-        print("admission-refusal " + json.dumps(dict(test=self.id(), **result), sort_keys=True),
+    def refused(self, result, cli=False, *, probe=None, reverse=None):
+        # Label the observation only after the child has stopped both clocks.
+        evidence = dict(test=self.id(), **result)
+        if probe is not None:
+            evidence.update(probe=probe, reverse=reverse)
+        print("admission-refusal " + json.dumps(evidence, sort_keys=True),
               flush=True)
         self.assertEqual(result["event"], "cli_refused" if cli else "busy", result)
         self.assertIn("in use", result["error"], result)
@@ -208,7 +215,7 @@ class AdversarialAdmissionTests(unittest.TestCase):
         self.assertEqual(len(winners), 1, results)
         winner = winners[0]
         loser = "B" if winner == "A" else "A"
-        self.refused(results[loser], cli=mode == "migration")
+        self.refused(results[loser], cli=mode == "migration", probe=f"pair-{mode}", reverse=reverse)
         self.exited(handles[loser][0])
         return handles[winner], results[winner], loser
 
@@ -325,9 +332,9 @@ class AdversarialAdmissionTests(unittest.TestCase):
         with admission_session(independent, _registry_path=self.registry) as existing:
             (process, pipe, _), result, _ = self.pair(missing, mode="create", reverse=reverse)
             self.assertTrue(result["created"])
-            for path in (missing, self.path):
+            for path, probe in ((missing, "pre-init-target"), (self.path, "pre-init-sibling")):
                 blocked, _, result = self.probe(path)
-                self.refused(result)
+                self.refused(result, probe=probe, reverse=reverse)
                 self.exited(blocked)
             existing.validate()
             with closing(sqlite3.connect(independent)) as db:
@@ -337,7 +344,7 @@ class AdversarialAdmissionTests(unittest.TestCase):
             pipe.send("initialize")
             self.assertEqual(self.receive(pipe)["event"], "initialized")
             blocked, _, result = self.probe(missing)
-            self.refused(result)
+            self.refused(result, probe="post-init-target", reverse=reverse)
             self.exited(blocked)
             independent_process, independent_pipe, result = self.probe(self.path)
             self.assertEqual(result["event"], "owned")
@@ -514,6 +521,30 @@ class AdversarialAdmissionTests(unittest.TestCase):
                     # Real publish removes its staged name after the final binding.
                     winner = "B" if loser == "A" else "A"
                     self.assertFalse((self.root / f"{winner}.restore-stage").exists())
+
+
+class HarnessIsolationTests(unittest.TestCase):
+    def test_failed_launch_order_releases_creator_before_next_subtest(self):
+        case = AdversarialAdmissionTests("test_create_race_third_opener_and_independent_existing_owner")
+        orders = []
+
+        def interrupt_first_order(reverse):
+            orders.append(reverse)
+            if not reverse:
+                _, _, result = case.probe(case.root / "held.sqlite3", mode="create")
+                case.assertEqual(result["event"], "owned")
+                case.fail("injected failure before initialization")
+            # Opening a sibling requires the interrupted creator's directory gate.
+            with admission_session(case.path, _registry_path=case.registry) as owner:
+                owner.validate()
+
+        result = unittest.TestResult()
+        with patch.object(case, "assert_create_race", interrupt_first_order):
+            case.run(result)
+        self.assertEqual(orders, [False, True])
+        self.assertEqual(result.errors, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("injected failure before initialization", result.failures[0][1])
 
 
 if __name__ == "__main__":
