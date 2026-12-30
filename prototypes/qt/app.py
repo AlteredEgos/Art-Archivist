@@ -2641,14 +2641,14 @@ class GalleryFilterPicker(QWidget):
         self.feedback.setText("All")
         self.changed.emit()
 
-    def set_choice(self, identifier, label):
+    def set_choice(self, identifier, label, *, lookup_text=None):
         self._epoch += 1
         self.selected_id = identifier
         self.selected_label = label
         self._cursor = None
         self._loading = False
         self.text.blockSignals(True)
-        self.text.setText(label)
+        self.text.setText(label if lookup_text is None else lookup_text)
         self.text.blockSignals(False)
         self.results.hide()
         self.more.setEnabled(False)
@@ -2708,7 +2708,9 @@ class GalleryFilterPicker(QWidget):
                 label = record["name"] or "[unavailable: missing catalog label]"
                 if self.kind == "entity":
                     label += f" · {record['entity_type'] or '[unavailable category]'}"
-                item = QListWidgetItem(label)
+                # Keep the source hint out of the prefix used by Browse and More.
+                hint = record.get("location_hint") if self.kind == "source" else None
+                item = QListWidgetItem(f"{label} · {hint}" if hint else label)
                 item.setData(Qt.ItemDataRole.UserRole, (record["id"], label))
                 item.setToolTip(f"Canonical ID: {record['id']}")
                 item.setFlags(item.flags() if record["selectable"] else
@@ -2736,8 +2738,8 @@ class GalleryFilterPicker(QWidget):
     def _choose(self, item):
         if item is None or not bool(item.flags() & Qt.ItemFlag.ItemIsEnabled):
             return
-        identifier, label = item.data(Qt.ItemDataRole.UserRole)
-        self.set_choice(identifier, label)
+        identifier, lookup_text = item.data(Qt.ItemDataRole.UserRole)
+        self.set_choice(identifier, item.text(), lookup_text=lookup_text)
         self.text.setFocus()
 
     def _return_pressed(self):

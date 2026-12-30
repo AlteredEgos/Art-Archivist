@@ -587,6 +587,20 @@ def lookup_taxonomy(db: sqlite3.Connection, context: Any, kind: LookupKind,
     return LookupPage(kind.value, tuple(page), next_cursor, incomplete)
 
 
+def _source_location_hint(root: str, name: str, source_id: str) -> str:
+    """Use stored text only, including when the root is offline or from another OS."""
+    # The same trailing folders can occur on different volumes or lookup pages.
+    short_id = source_id[-8:]
+    if not isinstance(root, str) or root == OVERFLOW_TEXT or not root.isprintable():
+        return short_id
+    parts = root.replace("\\", "/").rstrip("/").rsplit("/", 2)
+    # Default source names already show the final folder.
+    location = "/".join(parts[-2:-1] if parts[-1] == name else parts[-2:]).strip("/")
+    if len(location) > 48:
+        location = "…" + location[-47:]
+    return f"{location} · {short_id}" if location else short_id
+
+
 def lookup_sources(db: sqlite3.Connection, context: Any, prefix: str = "",
                    cursor: tuple[str, str] | None = None) -> LookupPage:
     _require_snapshot(db, context)
@@ -605,6 +619,7 @@ def lookup_sources(db: sqlite3.Connection, context: Any, prefix: str = "",
         f"{_guarded('source_id', points=256, size=1024)} AS id",
         f"{_guarded('name', points=256, size=1024)} AS name",
         f"{_guarded('health', points=256, size=1024)} AS health",
+        f"{_guarded('root_path', points=1024, size=4096)} AS _root",
         "CASE WHEN " + " OR ".join((
             _field_overflow("source_id", 256, 1024),
             _field_overflow("name", 256, 1024),
@@ -616,10 +631,22 @@ def lookup_sources(db: sqlite3.Connection, context: Any, prefix: str = "",
     context.check()
     page = found[:LOOKUP_SIZE]
     incomplete = False
-    for item in page:
+    # Equal names are adjacent in keyset order. Include both neighbours at
+    # page boundaries without an extra query or changing the search cursor.
+    previous = cursor[0] if cursor else None
+    for index, item in enumerate(page):
         unavailable = bool(item.pop("_overflow"))
+        identifier = item["id"]
+        if not isinstance(identifier, str) or not identifier.strip() or not identifier.isprintable():
+            item["id"] = None
+            unavailable = True
         incomplete = unavailable or incomplete
         item["selectable"] = not unavailable
+        root = item.pop("_root")
+        following = found[index + 1]["name"] if index + 1 < len(found) else None
+        if not unavailable and item["name"] in (previous, following):
+            item["location_hint"] = _source_location_hint(root, item["name"], item["id"])
+        previous = item["name"]
     last = page[-1] if page else None
     next_cursor = ((last["name"], last["id"])
                    if len(found) > LOOKUP_SIZE and last is not None and last["selectable"] else None)

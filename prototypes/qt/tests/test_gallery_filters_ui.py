@@ -15,11 +15,13 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PIL import Image
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMessageBox
 
-from artarchivist.catalog import connect, initialize
+from artarchivist.catalog import connect, index_file, initialize
+from artarchivist.sources import add_source
 from artarchivist import collections as collection_api, curation, metadata
 from artarchivist.gallery_query import GalleryOrder, GalleryPage, GalleryQuery
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow, MetadataEditor
@@ -292,6 +294,62 @@ class GalleryFilterWindowTests(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
         self.assertTrue(self.window.search_box.hasFocus())
 
+    def test_duplicate_source_names_select_distinct_assets_and_keep_scan_target(self):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        sources, assets, originals = {}, {}, {}
+        for parent, color in (("local", "red"), ("share", "blue")):
+            root = Path(self.temp.name) / parent / "Exports"
+            root.mkdir(parents=True)
+            path = root / "art.png"
+            Image.new("RGB", (4, 4), color).save(path)
+            originals[path] = path.read_bytes()
+            sources[parent] = add_source(self.database, root)["source_id"]
+            assets[parent] = index_file(self.database, path, source_id=sources[parent],
+                                        workflow_state="reviewed")
+
+        scan = self.window.source_box
+        self.window.refresh_sources()
+        self.until(lambda: scan.findData(sources["share"]) >= 0)
+        scan.setCurrentIndex(scan.findData(sources["share"]))
+        state = self.window.filter_box
+        state.setCurrentIndex(state.findData("reviewed"))
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.state == "reviewed"
+                   and model.rowCount() == 2)
+
+        picker = self.window.gallery_source_picker
+        results = picker.results
+        picker.text.setText("Exports")
+        for parent in ("local", "share"):
+            if parent == "share":
+                picker.browse.click()
+            self.until(lambda: results.isVisible() and not picker._loading and results.count() == 2)
+            labels = [results.item(i).text() for i in range(2)]
+            for name in sources:
+                self.assertEqual(sum(name in label and "Exports" in label for label in labels), 1)
+            row = next(i for i, label in enumerate(labels) if parent in label)
+            if parent == "local":
+                item = results.item(row)
+                results.scrollToItem(item)
+                QTest.mouseClick(results.viewport(), Qt.MouseButton.LeftButton,
+                                 pos=results.visualItemRect(item).center())
+            else:
+                QTest.keyClick(results, Qt.Key.Key_End if row else Qt.Key.Key_Home)
+                QTest.keyClick(results, Qt.Key.Key_Return)
+            self.assertEqual(picker.selected_id, sources[parent])
+            self.assertEqual(picker.text.text(), "Exports")
+            self.assertIn(parent, picker.feedback.text())
+            self.assertIn("Exports", picker.feedback.text())
+            self.window.apply_filters_button.click()
+            self.until(lambda: model._actionable and model._query.source_id == sources[parent])
+            self.assertEqual(model._query.state, "reviewed")
+            self.assertEqual(model.rowCount(), 1)
+            self.assertEqual(model.asset_at(0)["asset_id"], assets[parent])
+            self.assertEqual(scan.currentData(), sources["share"])
+        for path, content in originals.items():
+            self.assertEqual(path.read_bytes(), content)
+
     def test_source_lookup_pages_without_scanning_and_unresolved_edit_blocks_apply(self):
         self.until(lambda: self.window.model._actionable)
         with connect(self.database) as db:
@@ -539,8 +597,10 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.until(lambda: self.window.model._actionable and self.window._startup_validated)
         source_root = Path(self.temp.name) / "registered-media"
         with connect(self.database) as db:
-            db.execute("INSERT INTO sources(source_id,name,root_path,existing_file_policy) "
-                       "VALUES(?,?,?,?)", ("catalog-source", "Catalog Source", str(source_root), "inbox"))
+            db.executemany("INSERT INTO sources(source_id,name,root_path,existing_file_policy) "
+                           "VALUES(?, 'Catalog Source', ?, 'inbox')",
+                           (("catalog-source", str(source_root / "local" / "Exports")),
+                            ("other-source", str(source_root / "share" / "Exports"))))
             db.execute("UPDATE assets SET source_id='catalog-source' "
                        "WHERE asset_id='generated-0000'")
         original_stat, original_lstat = os.stat, os.lstat
@@ -568,7 +628,8 @@ class GalleryFilterWindowTests(unittest.TestCase):
                            side_effect=AssertionError("Gallery source enumerated scan issues"))):
             picker = self.window.gallery_source_picker
             picker.browse.click()
-            self.until(lambda: picker.results.count() == 1 and not picker._loading)
+            self.until(lambda: picker.results.count() == 2 and not picker._loading)
+            self.assertIn("local", picker.results.item(0).text())
             picker.results.itemClicked.emit(picker.results.item(0))
             previous = self.window.model._generation
             self.window.apply_filters_button.click()

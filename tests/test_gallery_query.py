@@ -410,6 +410,65 @@ class GalleryQueryTests(unittest.TestCase):
             self.reader.set_authorizer(None)
         self.assertEqual([row["id"] for row in sources.rows], ["source-1"])
 
+    def test_source_hints_span_page_boundary_without_changing_prefix_or_cursor(self):
+        roots = [(f"item-{i:03}", f"Art {i:03}", f"/generated/folder-{i}") for i in range(63)]
+        roots.extend([("item-063", "Art Exports", "/generated/local/Exports"),
+                      ("item-064", "Art Exports", r"Z:\generated\share\Exports")])
+        self.writer.executemany(
+            "INSERT INTO sources(source_id,name,root_path,existing_file_policy) "
+            "VALUES(?,?,?,'inbox')", roots)
+        self.writer.commit()
+        with snapshot(self.reader, self.path) as context:
+            first = lookup_sources(self.reader, context, "Art")
+            self.assertEqual(first.next_cursor, ("Art Exports", "item-063"))
+            second = lookup_sources(self.reader, context, "Art", first.next_cursor)
+            self.assertFalse(lookup_sources(self.reader, context, "local").rows)
+        self.assertIsNone(second.next_cursor)
+        self.assertEqual([row["id"] for row in (*first.rows, *second.rows)],
+                         [row[0] for row in roots])
+        self.assertFalse(first.rows[0].get("location_hint"))
+        for row, parent in ((first.rows[-1], "local"), (second.rows[0], "share")):
+            self.assertEqual(row["name"], "Art Exports")
+            self.assertIn(parent, row["location_hint"])
+            self.assertNotIn("generated", str(row))
+            self.assertTrue(row["selectable"])
+
+    def test_source_hints_are_bounded_and_optional_even_for_unusable_locations(self):
+        paths = ["/generated/local/Exports", "/other/local/Exports",
+                 "/generated/" + "x" * 500 + "/Exports",
+                 "/generated/" + "y" * 5000 + "/Exports",
+                 "/generated/a\0b/Exports", "/generated/a\n\u202eb/Exports"]
+        self.writer.executemany(
+            "INSERT INTO sources(source_id,name,root_path,existing_file_policy) "
+            "VALUES(?,'Exports',?,'inbox')",
+            ((f"item-{i:03}", path) for i, path in enumerate(paths)))
+        self.writer.commit()
+        with snapshot(self.reader, self.path) as context:
+            page = lookup_sources(self.reader, context, "Exports")
+        self.assertFalse(page.incomplete)
+        hints = [row["location_hint"] for row in page.rows]
+        self.assertEqual(len(set(hints)), len(paths))
+        for row, hint in zip(page.rows, hints):
+            self.assertTrue(row["selectable"])
+            self.assertLessEqual(len(hint), 64)
+            self.assertTrue(hint.isprintable())
+            self.assertNotIn("generated", str(row))
+            self.assertNotIn(OVERFLOW_TEXT, hint)
+
+    def test_unusable_source_ids_cannot_break_neighboring_hints(self):
+        self.writer.executemany(
+            "INSERT INTO sources(source_id,name,root_path,existing_file_policy) "
+            "VALUES(?,'Exports',?,'inbox')",
+            ((identifier, f"/generated/place-{i}/Exports")
+             for i, identifier in enumerate((None, "", "a\nb", "valid"))))
+        self.writer.commit()
+        with snapshot(self.reader, self.path) as context:
+            page = lookup_sources(self.reader, context, "Exports")
+        self.assertTrue(page.incomplete)
+        self.assertEqual([row["id"] for row in page.rows if row["selectable"]], ["valid"])
+        self.assertIn("place-3", page.rows[-1]["location_hint"])
+        self.assertFalse(any(row.get("location_hint") for row in page.rows[:-1]))
+
     def test_context_cancel_and_deadline_refuse(self):
         with snapshot(self.reader, self.path) as context:
             context.cancel.set()

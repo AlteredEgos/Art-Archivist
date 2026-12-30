@@ -121,8 +121,11 @@ python -m benchmarks.gallery_fixture /tmp/artarchivist-fictional-gallery
    descriptions and does not add a general-purpose query language.
 6. For tag, entity, and gallery-source pickers, type to find a catalog choice
    and select its canonical result; a tag alias resolves to its canonical tag,
-   and an entity with a shared name is distinguished by its category. The
-   gallery-source facet filters assets already in the catalog. It is separate
+   and an entity with a shared name is distinguished by its category.
+   Sources with the same name show a short folder hint from the catalog and
+   the last eight characters of their source ID. If the location is unavailable
+   or too long, the ID suffix alone appears. Search still uses the source name.
+   The gallery-source facet filters assets already in the catalog. It is separate
    from the **Scan target source and health** control and does not scan a folder.
    Choose **Show exact duplicates**, select a group, then **Apply filters** to
    apply that digest with the other facets. **Clear duplicate filter** clears
