@@ -19,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PIL import Image
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QListWidgetItem, QMessageBox
+from PySide6.QtWidgets import QApplication, QListWidgetItem, QMessageBox, QTabWidget
 
 from artarchivist.catalog import connect, index_file, initialize
 from artarchivist.sources import add_source
@@ -1093,6 +1093,64 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertEqual(model._query.path_text, "0000.png")
         self.assertEqual(self.window.search_box.text(), "0001.png")
         self.assertEqual(self.window.filter_feedback.text(), notice)
+
+    def test_alias_search_assigns_character_to_captured_unassigned_asset(self):
+        window = self.window
+        model = window.model
+        self.until(lambda: model._actionable)
+        target, other = "generated-0000", "generated-0001"
+        artist = metadata.create_entity(self.database, "Artist", "Robin")["entity_id"]
+        first = metadata.create_entity(self.database, "Character", "Aster")["entity_id"]
+        robin = metadata.create_entity(self.database, "Character", "Robin")["entity_id"]
+        metadata.add_entity_alias(self.database, robin, "Redbreast")
+        metadata.assign_entity(self.database, target, artist)
+
+        box = window.character_filter_box
+        box.setCurrentIndex(box.findData(CharacterFilter.UNASSIGNED))
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.character is CharacterFilter.UNASSIGNED)
+        self.assertEqual(model.rowCount(), 300)
+        window.gallery.setCurrentIndex(model.index(0))
+        self.until(lambda: window._selected_asset() is not None and window.metadata_button.isEnabled())
+        self.assertEqual(window._selected_asset()["asset_id"], target)
+
+        # Keep the real button and editor setup, without blocking in a modal event loop.
+        with patch.object(MetadataEditor, "exec", lambda dialog: dialog.show()):
+            window.metadata_button.click()
+        editor = window.findChild(MetadataEditor)
+        self.assertIsNotNone(editor)
+        try:
+            panel = editor.entities
+            editor.findChild(QTabWidget).setCurrentWidget(panel)
+            self.until(lambda: panel.isVisible() and panel.selected_record() is not None and
+                       panel.assign_button.isEnabled())
+            self.assertEqual(panel.selected_record()["entity_id"], first)
+            window.gallery.setCurrentIndex(model.index(1))
+            self.until(lambda: window._selected_asset() is not None and
+                       window._selected_asset()["asset_id"] == other)
+            self.assertEqual(editor.asset_id, target)
+
+            panel.entity_search.setFocus()
+            QTest.keyClicks(panel.entity_search, "dbre")
+            visible = [panel.list.item(i) for i in range(panel.list.count())
+                       if not panel.list.item(i).isHidden()]
+            self.assertEqual([item.data(Qt.ItemDataRole.UserRole) for item in visible], [robin])
+            QTest.keyClick(panel.entity_search, Qt.Key.Key_Down)
+            self.assertIs(editor.focusWidget(), panel.list)
+            self.assertEqual(panel.selected_record()["entity_id"], robin)
+            self.assertTrue(panel.assign_button.isEnabled())
+            generation = model._generation
+            panel.assign_button.click()
+            self.until(lambda: model._generation > generation and model._actionable and
+                       not window._mutation_pending and window._metadata_focus_intent is None)
+            self.assertIs(model._query.character, CharacterFilter.UNASSIGNED)
+            self.assertEqual(model.rowCount(), 299)
+            self.assertEqual(model.asset_at(0)["asset_id"], other)
+            assigned = metadata.get_asset_metadata(self.database, target)["entities"]
+            self.assertCountEqual([row["entity_id"] for row in assigned], [artist, robin])
+            self.assertEqual(metadata.get_asset_metadata(self.database, other)["entities"], [])
+        finally:
+            editor.close()
 
     def test_assigning_last_unassigned_match_updates_filter_count(self):
         model = self.window.model

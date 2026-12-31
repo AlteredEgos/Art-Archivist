@@ -12,13 +12,15 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import QThread, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QTabWidget
 
 from artarchivist.catalog import (CatalogMigrationError, SCHEMA_V2, SCHEMA_V3,
                                  SCHEMA_VERSION, initialize, index_file)
 from artarchivist import metadata
 from prototypes.qt.app import GalleryWindow, LibraryLauncher, MetadataEditor, main
+from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt.tests.gallery_wait import (
     close_window_and_wait, wait_for_asset_at, wait_for_generation_after,
     wait_for_gateway_condition, wait_for_initial_generation, wait_for_rank,
@@ -174,6 +176,129 @@ class MetadataUITests(unittest.TestCase):
         details = json.loads(window.detail.toPlainText())
         self.assertEqual(details["metadata"]["tags"][0]["name"], "Moonlit landscape")
         self.assertEqual(window.model.rowCount(), 2)
+
+    def test_find_entity_filters_loaded_names_without_retargeting_or_writing(self):
+        metadata.create_entity(self.database, "Character", "Amber")
+        mira = metadata.create_entity(self.database, "Character", "Mira")["entity_id"]
+        metadata.add_entity_alias(self.database, mira, "Straße Café")
+        editor = self.editor(self.asset_ids[0])
+        panel = editor.entities
+        editor.findChild(QTabWidget).setCurrentWidget(panel)
+        editor.show()
+        search = panel.entity_search
+        self.assertIn("alias", search.accessibleName())
+        self.assertFalse(hasattr(editor.tags, "entity_search"))
+        self.assertEqual(panel.selected_record()["name"], "Amber")
+        panel.create_button.setDefault(True)
+        with patch.object(metadata, "list_entities", side_effect=AssertionError("unexpected read")), \
+                patch.object(metadata, "create_entity") as create:
+            search.setFocus()
+            search.setText("  STRASSE    Cafe\u0301 ")
+            self.assertEqual(panel.entity_matches.text(), "1 of 2")
+            self.assertIsNone(panel.selected_record())
+            self.assertFalse(panel.assign_button.isEnabled())
+            self.assertFalse(panel.rename_button.isEnabled())
+            QTest.keyClick(search, Qt.Key.Key_Return)
+            self.assertEqual(panel.selected_record()["entity_id"], mira)
+            self.assertEqual(panel.aliases.item(0).text(), "Straße Café")
+            QTest.keyClick(panel.list, Qt.Key.Key_Enter)
+            panel.name.setText("Uncommitted rename")
+            search.setText("IR")
+            self.assertEqual(panel.selected_record()["entity_id"], mira)
+            self.assertEqual(panel.name.text(), "Uncommitted rename")
+            search.setText("%_")
+            self.assertEqual(panel.entity_matches.text(), "0 of 2")
+            self.assertIsNone(panel.selected_record())
+            self.assertFalse(panel.unassign_button.isEnabled())
+            self.assertFalse(panel.add_alias_button.isEnabled())
+            self.assertEqual(panel.aliases.count(), 0)
+            QTest.keyClick(search, Qt.Key.Key_Enter)
+            search.clear()
+            self.assertEqual(panel.list.count(), 2)
+            self.assertIsNone(panel.selected_record())
+            panel.set_assignment(True)
+            create.assert_not_called()
+        self.assertEqual(metadata.get_asset_metadata(self.database, self.asset_ids[0])["entities"], [])
+
+    def test_search_handles_alias_removal_and_creation_outside_results(self):
+        editor = self.editor(self.asset_ids[0])
+        panel = editor.entities
+        robin = self.create(panel, "Robin")
+        panel.alias.setText("Redbreast")
+        panel.add_alias_button.click()
+        panel.entity_search.setText("breast")
+        self.assertEqual(panel.selected_record()["entity_id"], robin["entity_id"])
+        panel.aliases.setCurrentRow(0)
+        panel.remove_alias_button.click()
+        self.assertEqual(panel.list.count(), 0)
+        self.assertIsNone(panel.selected_record())
+        self.assertFalse(panel.assign_button.isEnabled())
+        self.assertEqual(self.create(panel, "Willow")["name"], "Willow")
+        self.assertEqual(panel.entity_search.text(), "")
+        self.assertEqual(panel.list.count(), 2)
+
+    def test_delayed_create_respects_newer_selection_and_clears_old_actions(self):
+        metadata.create_entity(self.database, "Character", "Anna")
+        other = metadata.create_entity(self.database, "Character", "Aria")
+        panel = self.editor(self.asset_ids[0]).entities
+        panel.entity_search.setText("a")
+
+        def delay_create(name):
+            panel.name.setText(name)
+            with patch.object(panel, "_write", return_value=None) as write:
+                panel.create_button.click()
+            return write.call_args.kwargs["after"], metadata.create_entity(self.database, "Character", name)
+
+        received, created = delay_create("Cleo")
+        panel.list.setCurrentRow(1)
+        self.assertEqual(panel.selected_record(), other)
+        received(created)
+        panel.refresh()
+        self.assertEqual(panel.entity_search.text(), "a")
+        self.assertEqual(panel.selected_record(), other)
+
+        received, created = delay_create("Bea")
+        received(created)
+        self.assertFalse(panel.assign_button.isEnabled())
+        self.assertIsNone(panel.selected_record())
+        panel.refresh()
+        self.assertEqual(panel.selected_record(), created)
+        self.assertTrue(panel.assign_button.isEnabled())
+
+    def test_entity_type_change_clears_stale_actions_and_uses_latest_search(self):
+        character = metadata.create_entity(self.database, "Character", "Mira")
+        artist = metadata.create_entity(self.database, "Artist", "Mira")
+        window = GalleryWindow(self.database)
+        self.addCleanup(close_window_and_wait, window, self.app)
+        wait_for_startup_validation(window)
+        wait_for_initial_generation(window, expected_count=2)
+        editor = MetadataEditor(self.database, self.asset_ids[0], parent=window, catalog_window=window)
+        self.addCleanup(editor.close)
+        editor.show()
+        panel = editor.entities
+        wait_for_gateway_condition(
+            window, lambda: panel.selected_record() == character and panel.assign_button.isEnabled(),
+            description="initial character list and captured assignment target")
+        callbacks = []
+
+        def hold(category, operation, args, **options):
+            self.assertEqual((category, operation, args), (RequestClass.LEGACY, "legacy", ("list_entities",)))
+            callbacks.append(options["callback"])
+            return len(callbacks), None
+
+        with patch.object(window.catalog_client, "submit", side_effect=hold):
+            panel.entity_type.setCurrentText("Artist")
+            self.assertFalse(panel.assign_button.isEnabled())
+            self.assertIsNone(panel.selected_record())
+            panel.entity_type.setCurrentText("Character")
+            panel.entity_search.setText("absent")
+            callbacks[1](CatalogReply(2, RequestClass.LEGACY, 0, "ok", [character]))
+            self.assertEqual(panel.list.count(), 0)
+            callbacks[0](CatalogReply(1, RequestClass.LEGACY, 0, "ok", [artist]))
+            panel.entity_search.setText("mira")
+            self.assertIsNone(panel.selected_record())
+            self.assertEqual(panel.list.count(), 1)
+            self.assertEqual(panel.list.item(0).data(Qt.ItemDataRole.UserRole), character["entity_id"])
 
     def test_all_entity_types_create_rename_alias_assign_unassign_and_reopen(self):
         editor = self.editor(self.asset_ids[0])

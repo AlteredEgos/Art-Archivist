@@ -166,10 +166,12 @@ use only catalog assignments. **All** removes this restriction.
 Choose **Tags and entities…** beside the inspector to create/rename tags and
 Character, Artist, Project, Location, Client or Franchise entities. The manager
 also opens with no selected asset for taxonomy setup; explicit assignment buttons
-require a captured asset. Add/remove aliases and choose/change/clear a tag parent
-in the same editor. Names, relationships and assignments persist in the local
-catalog, with stable IDs across rename and path changes. Workflow states retain
-their separate controls.
+require a captured asset. In **Entities**, choose **Character** and type part
+of a name or alias in **Find entity by name or alias**. Press **Down** to
+focus a match, then choose **Assign selected entity**. You can also edit
+aliases and change or clear a tag parent in this editor. Names, relationships
+and assignments persist in the local catalog, with stable IDs across rename
+and path changes. Workflow states retain their separate controls.
 
 In the gallery, change **All types** beside **Assigned entity** to **Character**
 to browse only character names and aliases. Choose a result and select **Apply

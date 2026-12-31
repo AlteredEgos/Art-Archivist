@@ -771,6 +771,12 @@ class AssetModel(QAbstractListModel):
         ])
 
 
+def _entity_search_key(text: str) -> str:
+    # Catalog names and aliases can exceed the gallery picker's prefix limit.
+    display = " ".join(unicodedata.normalize("NFC", text).split())
+    return unicodedata.normalize("NFC", display.casefold())
+
+
 class MetadataTaxonomyPanel(QWidget):
     """Canonical taxonomy controls; writes always use the backend API."""
 
@@ -780,6 +786,7 @@ class MetadataTaxonomyPanel(QWidget):
         self.kind = kind
         self.id_field = "tag_id" if kind == "tag" else "entity_id"
         self.records = []
+        self._desired_id = None
         self.list = QListWidget()
         self.list.setAccessibleName(f"{kind.title()} canonical records")
         self.list.currentItemChanged.connect(self._selected)
@@ -809,8 +816,24 @@ class MetadataTaxonomyPanel(QWidget):
             self.entity_type = QComboBox()
             self.entity_type.addItems(metadata.ENTITY_TYPES)
             self.entity_type.setAccessibleName("Entity type")
-            self.entity_type.currentIndexChanged.connect(self.refresh)
+            self.entity_type.currentIndexChanged.connect(self._change_entity_type)
             layout.addWidget(self.entity_type)
+            self.entity_search = QLineEdit()
+            self.entity_search.setAccessibleName("Find entity by name or alias")
+            self.entity_search.setPlaceholderText("Find entity by name or alias…")
+            self.entity_search.setClearButtonEnabled(True)
+            self.entity_search.textChanged.connect(self._filter_entities)
+            self.entity_search.installEventFilter(self)
+            self.list.installEventFilter(self)
+            self.entity_matches = QLabel()
+            self.entity_matches.setAccessibleName("Matching entities")
+            search = QHBoxLayout()
+            search.addWidget(self.entity_search, 1)
+            search.addWidget(self.entity_matches)
+            layout.addLayout(search)
+            self._entity_keys = None
+            self._entity_choice_epoch = 0
+            self._initial_entity_list = True
         layout.addWidget(self.list, 2)
         layout.addWidget(self.name)
         names = QHBoxLayout()
@@ -837,6 +860,45 @@ class MetadataTaxonomyPanel(QWidget):
         assignments.addWidget(self.assign_button)
         assignments.addWidget(self.unassign_button)
         layout.addLayout(assignments)
+        if kind == "entity":
+            QWidget.setTabOrder(self.entity_type, self.entity_search)
+            QWidget.setTabOrder(self.entity_search, self.list)
+            QWidget.setTabOrder(self.list, self.name)
+        self._update_buttons()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.KeyPress:
+            enter = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            if watched is self.entity_search and (enter or event.key() == Qt.Key.Key_Down):
+                if self.list.count():
+                    if self.list.currentRow() < 0:
+                        self.list.setCurrentRow(0)
+                    self.list.setFocus()
+                return True
+            if watched is self.list and enter:
+                return True  # Never trigger the dialog's default button from a result.
+        return super().eventFilter(watched, event)
+
+    def _change_entity_type(self):
+        # Invalidate the old type before submitting the asynchronous list read.
+        self._entity_choice_epoch += 1
+        self._initial_entity_list = True
+        self.records = []
+        self._entity_keys = None
+        with QSignalBlocker(self.list):
+            self.list.clear()
+        self._selected()
+        self.entity_matches.clear()
+        self.refresh()
+
+    def _filter_entities(self):
+        self._entity_choice_epoch += 1
+        self._desired_id = None
+        self._initial_entity_list = False
+        if self._entity_keys is not None:
+            item = self.list.currentItem()
+            identifier = item.data(Qt.ItemDataRole.UserRole) if item else None
+            self._render_records(identifier, filtering=True)
 
     def selected_record(self):
         item = self.list.currentItem()
@@ -845,44 +907,65 @@ class MetadataTaxonomyPanel(QWidget):
                      if record[self.id_field] == identifier), None)
 
     def refresh(self, *_args):
-        selected = self.selected_record()
-        identifier = selected[self.id_field] if selected else None
         if self.editor.catalog_window is not None:
             name = "list_tags" if self.kind == "tag" else "list_entities"
             kwargs = {} if self.kind == "tag" else {"entity_type": self.entity_type.currentText()}
             self.editor.catalog_window._legacy(
                 f"metadata:{id(self)}", name, kwargs=kwargs,
-                callback=lambda records: self._publish_records(records, identifier),
+                callback=self._publish_records,
                 on_error=lambda error: self.editor.feedback.setText(error), owner=self.editor,
                 suppress_expected_cancellation=True)
             return
         database = self.editor.database
         records = (metadata.list_tags(database) if self.kind == "tag" else
                    metadata.list_entities(database, entity_type=self.entity_type.currentText()))
-        self._publish_records(records, identifier)
+        self._publish_records(records)
 
-    def _publish_records(self, records, identifier):
-        identifier = getattr(self, "_desired_id", None) or identifier
+    def _publish_records(self, records):
+        selected = self.selected_record()
+        identifier = self._desired_id or (selected and selected[self.id_field])
         self._desired_id = None
         self.records = records
+        if self.kind == "entity":
+            self._entity_keys = [tuple(_entity_search_key(name) for name in
+                                       (record["name"], *record["aliases"])) for record in records]
+        self._render_records(identifier)
+
+    def _render_records(self, identifier, *, filtering=False):
+        visible = self.records
+        select_first = self.kind == "tag"
+        if self.kind == "entity":
+            query = _entity_search_key(self.entity_search.text())
+            if query:
+                visible = [record for record, keys in zip(self.records, self._entity_keys)
+                           if any(query in key for key in keys)]
+            self.entity_matches.setText(f"{len(visible):,} of {len(self.records):,}" if query else "")
+            select_first = self._initial_entity_list and not query
+            self._initial_entity_list = False
         assigned = {record[self.id_field] for record in
                     self.editor.asset_metadata["tags" if self.kind == "tag" else "entities"]}
         self.list.blockSignals(True)
         self.list.clear()
         selected_row = -1
-        for row, record in enumerate(self.records):
+        for row, record in enumerate(visible):
             label = record["name"] + (" · assigned" if record[self.id_field] in assigned else "")
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, record[self.id_field])
             self.list.addItem(item)
             if record[self.id_field] == identifier:
                 selected_row = row
-        if self.records:
+        if visible and (select_first or selected_row >= 0):
             self.list.setCurrentRow(max(0, selected_row))
         self.list.blockSignals(False)
-        self._selected()
+        # Leave an in-progress canonical edit alone when its record stays visible.
+        if not filtering or (identifier is not None and selected_row < 0):
+            self._selected()
 
     def _selected(self, *_args):
+        if self.kind == "entity" and _args:
+            # Programmatic list rebuilds block currentItemChanged.
+            self._entity_choice_epoch += 1
+        self._desired_id = None
         record = self.selected_record()
         self.name.setText(record["name"] if record else "")
         self.aliases.clear()
@@ -944,8 +1027,22 @@ class MetadataTaxonomyPanel(QWidget):
             result = self._write(metadata.create_tag, self.name.text(),
                                  after=lambda record: self.select_id(record[self.id_field]))
         else:
-            result = self._write(metadata.create_entity, self.entity_type.currentText(), self.name.text(),
-                                 after=lambda record: self.select_id(record[self.id_field]))
+            epoch = self._entity_choice_epoch
+
+            def select_created(record):
+                if epoch != self._entity_choice_epoch:
+                    return
+                self.entity_search.clear()
+                # The new row may still be in flight. Never leave the previous
+                # entity actionable while waiting for the created UUID.
+                self.list.setCurrentRow(-1)
+                self.select_id(record["entity_id"])
+
+            result = self._write(metadata.create_entity, self.entity_type.currentText(),
+                                 self.name.text(), after=select_created)
+            if result:
+                select_created(result)
+            return
         if result:
             self.select_id(result[self.id_field])
 
