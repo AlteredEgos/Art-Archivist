@@ -118,8 +118,10 @@ python -m benchmarks.gallery_fixture /tmp/artarchivist-fictional-gallery
    or last result in the active view. If its page is still loading, the current
    selection stays in place. Moving focus, navigating elsewhere, or applying
    a different filter cancels the pending jump.
-5. With a card selected, use keys `1` through `6` for New, Needs Review,
-   Reviewed, Organized, Ignored, and Error. Choose draft workflow-state,
+5. With the gallery focused, press `1` through `6` on the selected card for
+   New, Needs Review, Reviewed, Organized, Ignored, and Error. Keypad digits
+   and digits typed with Shift work too. Holding a key sends one review command.
+   Ctrl, Alt, and Meta shortcuts do not change review state. Choose draft workflow-state,
    media-type, rating, favorite, literal path/filename, canonical tag, entity,
    or gallery-source facets, then choose **Apply filters** once. Active facets
    compose with AND, so each one narrows the same gallery view. The path field

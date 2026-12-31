@@ -351,9 +351,20 @@ def close_window_and_wait(window, app, *, timeout_ms=DEFAULT_TIMEOUT_MS):
 def dispose_window_and_wait(window, app, *, timeout_ms=DEFAULT_TIMEOUT_MS):
     """Final fixture teardown only. Some tests still inspect a closed window."""
     close_window_and_wait(window, app, timeout_ms=timeout_ms)
+    _delete_closed_widget(window, app)
+
+
+def dispose_widget(widget, app):
+    """Release a standalone test dialog or launcher on the GUI thread."""
+    if not widget.close():
+        raise AssertionError("Fixture refused close")
+    _delete_closed_widget(widget, app)
+
+
+def _delete_closed_widget(window, app):
     # Closing hides the window. Its timers and children can otherwise survive
     # into another test, even after the catalog and fixture have been released.
     window.deleteLater()
     app.sendPostedEvents(window, QEvent.Type.DeferredDelete)
     if isValid(window):
-        raise AssertionError("Gallery fixture survived its deferred deletion")
+        raise AssertionError("Qt fixture survived its deferred deletion")

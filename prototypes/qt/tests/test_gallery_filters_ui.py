@@ -17,7 +17,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMessageBox, QTabWidget
 
@@ -29,6 +30,7 @@ from artarchivist.gallery_query import (DETAIL_LIST_SIZE, CharacterFilter, Galle
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow, MetadataEditor
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt import gallery_operations
+from prototypes.qt.tests.gallery_wait import dispose_window_and_wait
 
 
 class GalleryFilterWindowTests(unittest.TestCase):
@@ -53,12 +55,15 @@ class GalleryFilterWindowTests(unittest.TestCase):
                                     private_root=Path(self.temp.name) / "private")
         self.window.show()
 
+    def _dispose_gallery(self):
+        if self.window is not None:
+            dispose_window_and_wait(self.window, self.app)
+            self.window = None
+
     def tearDown(self):
         closed = False
         try:
-            self.window.close()
-            self.until(lambda: self.window.catalog_client.gateway.close_complete and
-                       not self.window.isVisible())
+            self._dispose_gallery()
             closed = True
             self.assertEqual(self.callback_errors, [])
         finally:
@@ -2036,8 +2041,7 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertNotEqual(self.window.collection_feedback.text(), "Collection saved.")
 
     def test_empty_collection_create_and_delete_reconcile_base_once(self):
-        self.window.close()
-        self.until(lambda: self.window.catalog_client.gateway.close_complete)
+        self._dispose_gallery()
         empty = Path(self.temp.name) / "empty-collections.sqlite3"
         initialize(empty)
         self.window = GalleryWindow(empty, enable_thumbnails=False,
@@ -2202,6 +2206,61 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertEqual(self.window._selection_epoch, captured_epoch)
         self.window.gallery.setCurrentIndex(model.index(1))
         self.assertGreater(self.window._selection_epoch, captured_epoch)
+
+    def _focus_review_card(self):
+        window = self.window
+        self.until(lambda: window.model._actionable)
+        window.gallery.setCurrentIndex(window.model.index(0))
+        window.gallery.setFocus()
+        self.until(lambda: window.gallery.hasFocus() and window._selected_asset() is not None)
+        return window._selected_asset()
+
+    def test_review_ignores_command_digits_repeat_and_multi_character_text(self):
+        asset = self._focus_review_card()
+        gallery = self.window.gallery
+        requests = []
+        gallery.reviewRequested.connect(requests.append)
+        modifiers = Qt.KeyboardModifier
+        for modifier in (modifiers.ControlModifier, modifiers.AltModifier, modifiers.MetaModifier,
+                         modifiers.ControlModifier | modifiers.KeypadModifier,
+                         modifiers.GroupSwitchModifier | modifiers.ShiftModifier,
+                         modifiers.GroupSwitchModifier, modifiers.NoModifier):
+            repeat = modifier == modifiers.NoModifier
+            with self.subTest(modifier=modifier, repeat=repeat):
+                requests.clear()
+                self.app.sendEvent(gallery, QKeyEvent(
+                    QEvent.Type.KeyPress, Qt.Key.Key_3, modifier, "3", repeat))
+                self.assertEqual(requests, [])
+                self.assertFalse(self.window._mutation_pending)
+        requests.clear()
+        gallery.keyPressEvent(QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_unknown, modifiers.NoModifier, "12"))
+        self.assertEqual(requests, [])
+        self.assertFalse(self.window._mutation_pending)
+        with connect(self.database) as db:
+            row = db.execute("SELECT workflow_state,revision FROM assets WHERE asset_id=?",
+                             (asset["asset_id"],)).fetchone()
+        self.assertEqual(tuple(row), (asset["workflow_state"], asset["revision"]))
+
+    def test_review_plain_keypad_and_shift_digits_write_captured_revision(self):
+        modifiers = Qt.KeyboardModifier
+        for modifier, key, text, state in (
+                (modifiers.NoModifier, Qt.Key.Key_3, "3", "reviewed"),
+                (modifiers.KeypadModifier, Qt.Key.Key_4, "4", "organized"),
+                (modifiers.ShiftModifier, Qt.Key.Key_2, "2", "needs_review"),
+                (modifiers.KeypadModifier | modifiers.ShiftModifier, Qt.Key.Key_5, "5", "ignored")):
+            with self.subTest(modifier=modifier):
+                asset = self._focus_review_card()
+                self.app.sendEvent(self.window.gallery, QKeyEvent(
+                    QEvent.Type.KeyPress, key, modifier, text))
+                self.assertTrue(self.window._mutation_pending)
+                self.until(lambda: self.window.model._actionable and
+                           not self.window._mutation_pending and
+                           self.window.model.asset_at(0)["workflow_state"] == state)
+                with connect(self.database) as db:
+                    row = db.execute("SELECT workflow_state,revision FROM assets WHERE asset_id=?",
+                                     (asset["asset_id"],)).fetchone()
+                self.assertEqual(tuple(row), (state, asset["revision"] + 1))
 
     def test_detail_loading_disables_single_openers_but_not_review_digit(self):
         from prototypes.qt import gallery_operations
@@ -2459,8 +2518,7 @@ class GalleryFilterWindowTests(unittest.TestCase):
         # The worker's registered startup validator is not allowed to publish
         # an actionable gallery or enabled controls after containment failure.
         from prototypes.qt import gallery_operations
-        self.window.close()
-        self.until(lambda: self.window.catalog_client.gateway.close_complete)
+        self._dispose_gallery()
         with (patch.object(gallery_operations.source_api, "list_sources",
                            return_value=[{"root_path": str(self.temp.name),
                                           "source_id": "generated-invalid", "name": "Invalid",
@@ -2482,8 +2540,7 @@ class GalleryFilterWindowTests(unittest.TestCase):
         # The initial Apply has higher gateway priority than legacy reads.  A
         # source/collection list queued before it could be cancelled forever.
         from prototypes.qt import gallery_operations
-        self.window.close()
-        self.until(lambda: self.window.catalog_client.gateway.close_complete)
+        self._dispose_gallery()
         root = Path(self.temp.name) / "registered-source"
         root.mkdir()
         with connect(self.database) as db:
