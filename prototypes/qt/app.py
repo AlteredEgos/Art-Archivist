@@ -2997,7 +2997,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                              ("Path A–Z", GalleryOrder.PATH_ASC),
                              ("Path Z–A", GalleryOrder.PATH_DESC),
                              ("Rating highest first", GalleryOrder.RATING_HIGH),
-                             ("Rating lowest first", GalleryOrder.RATING_LOW)):
+                             ("Rating lowest first", GalleryOrder.RATING_LOW),
+                             ("Character A–Z", GalleryOrder.CHARACTER_ASC)):
             self.sort_box.addItem(label, order.value)
         self.sort_box.currentIndexChanged.connect(self._draft_edited)
         self.sort_box.setToolTip("Choose an order, then Apply filters. Collections retain manual order.")

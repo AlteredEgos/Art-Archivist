@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 
+from artarchivist import metadata
 from artarchivist.catalog import initialize
 from artarchivist.curation import FavoriteFilter, RatingFilter, RatingMode
 from artarchivist.gallery_query import (
@@ -186,6 +187,52 @@ class GalleryQueryTests(unittest.TestCase):
                                               self.incarnation, 1, expected[index][0])
                         self.assertEqual(rank.row, index)
                 self.assertEqual(query.clear_filters().order, order)
+
+    def test_character_sort_canonical_names_and_uuid_ties_across_pages(self):
+        query = GalleryQuery(order=GalleryOrder.CHARACTER_ASC)
+        # After normalization, mira precedes Robin but follows Robin's alias
+        # Bird. Asset 2 has both characters and must appear only once.
+        mira = metadata.create_entity(self.path, "Character", "mira")
+        metadata.assign_entity(self.path, "asset-2", mira["entity_id"])
+        ties = [f"tie-{i:04}" for i in range(PAGE_SIZE)]
+        self.writer.executemany(
+            "INSERT INTO assets(asset_id,current_path,media_type,sha256,byte_size) "
+            "VALUES(?,?,'image/png','generated',1)",
+            ((key, f"/generated/{key}.png") for key in reversed(ties)))
+        self.writer.executemany(
+            "INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,'entity-character')",
+            ((key,) for key in reversed(ties)))
+        self.writer.commit()
+
+        # Asset 1 has only the Artist Robin, and asset 3 has no assignments.
+        expected = ["asset-2", "asset-0", *ties, "asset-1", "asset-3"]
+        first = self._first(query)
+        with snapshot(self.reader, self.path) as context:
+            second = later_page(self.reader, context, query, first.token, self.incarnation, 1, 1)
+            self.assertEqual([r["asset_id"] for r in (*first.rows, *second.rows)], expected)
+            for index in (0, 1, PAGE_SIZE - 1, PAGE_SIZE, len(expected) - 2, len(expected) - 1):
+                rank = rank_for_asset(self.reader, context, query, first.token,
+                                      self.incarnation, 1, expected[index])
+                self.assertEqual(rank.row, index)
+        # Filtering by Robin still sorts each match by its first character.
+        robin = self._first(query.with_facets(entity_id="entity-character"))
+        self.assertEqual(robin.token.count, len(ties) + 2)
+        self.assertEqual([row["asset_id"] for row in robin.rows[:2]], ["asset-2", "asset-0"])
+
+    def test_character_sort_refreshes_after_rename_and_unassignment(self):
+        query = GalleryQuery(order=GalleryOrder.CHARACTER_ASC, media_type="image/png")
+        mira = metadata.create_entity(self.path, "Character", "Mira")
+        metadata.assign_entity(self.path, "asset-3", mira["entity_id"])
+        first = self._first(query)
+        self.assertEqual([r["asset_id"] for r in first.rows], ["asset-3", "asset-0", "asset-1"])
+        metadata.rename_entity(self.path, "entity-character", "Ash")
+        with snapshot(self.reader, self.path) as context, self.assertRaises(ViewChanged):
+            rank_for_asset(self.reader, context, query, first.token, self.incarnation, 1, "asset-0")
+        self.assertEqual([r["asset_id"] for r in self._first(query).rows],
+                         ["asset-0", "asset-3", "asset-1"])
+        metadata.unassign_entity(self.path, "asset-0", "entity-character")
+        self.assertEqual([r["asset_id"] for r in self._first(query).rows],
+                         ["asset-3", "asset-0", "asset-1"])
 
     def test_sort_change_invalidates_old_token_and_collections_refuse_nonmanual_order(self):
         first = self._first()
