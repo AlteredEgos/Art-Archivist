@@ -11,7 +11,8 @@ from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from artarchivist import catalog, curation as api
+from artarchivist import catalog, curation as api, metadata
+from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow
 from prototypes.qt.tests.gallery_wait import (
     close_windows_and_cleanup,
@@ -76,6 +77,105 @@ class BulkCurationUITests(unittest.TestCase):
             description='asynchronously opened bulk history dialog',
         )
         return self.window.bulk_curation_dialog
+
+    def open_character_preview(self, *ids):
+        generation = self.window.model._generation
+        character = metadata.create_entity(self.db, 'Character', 'Mira')['entity_id']
+        artist = metadata.create_entity(self.db, 'Artist', 'Mira')['entity_id']
+        metadata.add_entity_alias(self.db, character, 'Harbor Light')
+        metadata.assign_entity(self.db, 'alpha', artist)
+        metadata.assign_entity(self.db, 'beta', character)
+        self.window.model.refresh()
+        wait_for_generation_after(self.window, generation, expected_count=3,
+                                  description='gallery with generated entity credits')
+        self.select(*ids)
+        self.window.character_preview_button.click()
+        dialog = self.window.character_preview_dialog
+        self.assertFalse(dialog.preview_button.isEnabled())
+        picker = dialog.picker
+        for prefix in ('Mir', 'Har'):
+            picker.text.setText(prefix)
+            wait_for_gateway_condition(
+                self.window, lambda: not picker._loading and picker.results.count() > 0,
+                description='character name or alias suggestions')
+            self.assertEqual(picker.results.count(), 1)
+            self.assertEqual(picker.results.item(0).text(), 'Mira')
+        QTest.keyClick(picker.text, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, character)
+        self.assertTrue(dialog.preview_button.isEnabled())
+        return dialog
+
+    def test_character_preview_preserves_captured_order_and_all_catalog_data(self):
+        dialog = self.open_character_preview('beta', 'alpha')
+        with catalog.connect(self.db) as db:
+            before = tuple(db.iterdump())
+        self.select('gamma')
+        dialog.preview_button.setFocus()
+        QTest.keyClick(dialog.preview_button, Qt.Key.Key_Space)
+        wait_for_gateway_condition(
+            self.window, lambda: 'Would add to 1 · Already assigned to 1' in dialog.feedback.text(),
+            description='mixed character assignment preview')
+        effects = dialog.effects.toPlainText()
+        self.assertTrue(dialog.effects.isReadOnly())
+        self.assertIn("1. Would add · '/generated/alpha.png'", effects)
+        self.assertIn("ID 'alpha' · revision", effects)
+        self.assertIn("Artist · 'Mira'", effects)
+        self.assertIn("2. Already assigned · '/generated/beta.png'", effects)
+        self.assertIn("ID 'beta' · revision", effects)
+        self.assertIn("Character · 'Mira'", effects)
+        self.assertNotIn('gamma', effects)
+        dialog.picker.clear_button.click()
+        self.assertNotIn('Would add', dialog.effects.toPlainText())
+        self.assertFalse(dialog.preview_button.isEnabled())
+        dialog.close()
+        with catalog.connect(self.db) as db:
+            self.assertEqual(tuple(db.iterdump()), before)
+        self.assertEqual(self.selected_ids(), ['gamma'])
+
+    def test_character_preview_invalidates_on_external_edit_and_does_not_recapture(self):
+        dialog = self.open_character_preview('beta')
+        dialog.preview_button.click()
+        wait_for_gateway_condition(
+            self.window, lambda: 'Would add to 0 · Already assigned to 1' in dialog.feedback.text(),
+            description='unchanged character assignment preview')
+        with catalog.connect(self.db) as db:
+            db.execute("UPDATE assets SET workflow_state='reviewed' WHERE asset_id='beta'")
+        dialog.preview_button.click()
+        wait_for_gateway_condition(
+            self.window, lambda: 'Gallery changed' in dialog.feedback.text(),
+            description='invalidate a stale character assignment preview')
+        self.assertEqual(dialog.effects.toPlainText(), '')
+        self.assertFalse(dialog.picker.isEnabled())
+        self.assertFalse(dialog.preview_button.isEnabled())
+
+    def test_character_preview_refusal_superseded_and_closed_callbacks(self):
+        dialog = self.open_character_preview('gamma')
+        client = self.window.catalog_client
+        with patch.object(client, 'submit', return_value=(None, 'busy')):
+            dialog.preview_button.click()
+        self.assertIn('Preview unavailable. busy', dialog.feedback.text())
+        self.assertTrue(dialog.preview_button.isEnabled())
+        with patch.object(client, 'submit', return_value=(23, '')) as submit:
+            dialog.preview_button.click()
+            received = submit.call_args.kwargs['callback']
+        reply = CatalogReply(23, RequestClass.TAXONOMY, self.window.model._generation,
+                             'error', message='late result')
+        dialog.picker.clear_button.click()
+        received(reply)
+        self.assertNotIn('late result', dialog.feedback.text())
+        self.assertFalse(dialog.preview_button.isEnabled())
+        dialog.picker.browse.click()
+        wait_for_gateway_condition(
+            self.window, lambda: not dialog.picker._loading and dialog.picker.results.count() == 1,
+            description='browse only characters')
+        QTest.keyClick(dialog.picker.text, Qt.Key.Key_Return)
+        self.assertTrue(dialog.preview_button.isEnabled())
+        with patch.object(client, 'submit', return_value=(24, '')) as submit:
+            dialog.preview_button.click()
+            received = submit.call_args.kwargs['callback']
+        dialog.close()
+        self.app.processEvents()
+        received(reply)
 
     def test_keyboard_multiselection_captured_ids_control_invalidation_and_selection_filter_drift(self):
         self.select('alpha')
@@ -380,6 +480,9 @@ class BulkCurationUITests(unittest.TestCase):
         self.window.gallery.selectionModel().select(QItemSelection(self.window.model.index(0), self.window.model.index(256)),
                                                      QItemSelectionModel.SelectionFlag.Select)
         with patch.object(self.window.gallery.selectionModel(), 'selectedIndexes', side_effect=AssertionError('overbound materialization')):
+            self.assertFalse(self.window.character_preview_button.isEnabled())
+            self.window.preview_character_assignment()
+            self.assertIsNone(self.window.character_preview_dialog)
             self.assertIsNone(self.window.edit_bulk_curation())
         self.assertIn('between 1 and 256', self.window.selection_label.text())
         targets = api.capture_curation(self.db, tuple(f'bounded-{index}' for index in range(256)))

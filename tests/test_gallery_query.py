@@ -13,12 +13,15 @@ import unittest
 
 from artarchivist import metadata
 from artarchivist.catalog import initialize
-from artarchivist.curation import FavoriteFilter, RatingFilter, RatingMode
+from artarchivist.curation import (
+    MAX_BATCH_TARGETS, CapturedTarget, FavoriteFilter, RatingFilter, RatingMode,
+)
 from artarchivist.gallery_query import (
     CharacterFilter, GalleryOrder, GalleryQuery, LookupKind, StaleFilter, StaleTarget, ViewChanged,
-    PAGE_SIZE, OVERFLOW_TEXT, compile_query, count_first_page, detail_for_asset,
+    DETAIL_LIST_SIZE, MAX_PREVIEW_CREDITS, MAX_PREVIEW_TEXT_BYTES, PAGE_SIZE, OVERFLOW_TEXT,
+    compile_query, count_first_page, detail_for_asset,
     later_page, lookup_sources, lookup_taxonomy, normalize_lookup_text,
-    rank_for_asset,
+    preview_character_assignment, rank_for_asset,
 )
 
 
@@ -414,6 +417,133 @@ class GalleryQueryTests(unittest.TestCase):
             manual_rank = rank_for_asset(self.reader, context, manual, manual_first.token,
                                          self.incarnation, 1, "asset-0")
         self.assertEqual(manual_rank.row, 1)
+
+    def _capture(self, asset_id):
+        revision, = self.reader.execute("SELECT revision FROM assets WHERE asset_id=?",
+                                        (asset_id,)).fetchone()
+        return CapturedTarget(asset_id, revision)
+
+    def _preview(self, targets, character_id="entity-character", query=GalleryQuery()):
+        token = self._first(query).token
+        with snapshot(self.reader, self.path) as context:
+            preview = preview_character_assignment(
+                self.reader, context, query, token, self.incarnation, 1, targets, character_id)
+            self.assertTrue(self.reader.in_transaction)
+            return preview
+
+    def test_character_preview_preserves_capture_order_and_all_credits_without_writes(self):
+        self.writer.execute("INSERT INTO asset_entities VALUES('asset-2','entity-artist')")
+        self.writer.commit()
+        before = tuple(self.writer.iterdump())
+        targets = tuple(self._capture(key) for key in ("asset-3", "asset-2", "asset-1"))
+        preview = self._preview(targets)
+        artist = ("entity-artist", "Artist", "Robin")
+        character = ("entity-character", "Character", "Robin")
+        self.assertEqual((preview.character_id, preview.character_name), ("entity-character", "Robin"))
+        self.assertIsInstance(preview.effects, tuple)
+        self.assertEqual([(e.target, e.path, e.credits, e.already_assigned) for e in preview.effects],
+                         [(targets[0], "/gallery/third.png", (), False),
+                          (targets[1], "/gallery/second.jpg", (artist, character), True),
+                          (targets[2], "/gallery/literalAXthing.png", (artist,), False)])
+        self.assertEqual(tuple(self.writer.iterdump()), before)
+
+    def test_character_preview_rejects_invalid_character_or_any_stale_target(self):
+        valid = self._capture("asset-1")
+        for entity_id in ("entity-artist", "missing"):
+            with self.subTest(entity_id=entity_id), self.assertRaises(StaleFilter):
+                self._preview((valid,), entity_id)
+        query = GalleryQuery(character=CharacterFilter.UNASSIGNED)
+        for stale in (CapturedTarget("asset-3", 1), CapturedTarget("missing", 0),
+                      self._capture("asset-2")):
+            with self.subTest(stale=stale), self.assertRaises(StaleTarget):
+                self._preview((valid, stale), query=query)
+
+    def test_character_preview_checks_view_and_cancellation(self):
+        query = GalleryQuery()
+        token = self._first(query).token
+        targets = (self._capture("asset-1"),)
+
+        def read(context, view=query, generation=1):
+            return preview_character_assignment(self.reader, context, view, token, self.incarnation,
+                                                generation, targets, "entity-character")
+
+        with snapshot(self.reader, self.path) as context:
+            with self.assertRaises(ViewChanged):
+                read(context, GalleryQuery(state="new"))
+            with self.assertRaises(ViewChanged):
+                read(context, generation=2)
+            context.cancel.set()
+            with self.assertRaisesRegex(RuntimeError, "cancellation"):
+                read(context)
+        self.writer.execute("DELETE FROM asset_entities WHERE asset_id='asset-1'")
+        self.writer.commit()
+        with snapshot(self.reader, self.path) as context, self.assertRaises(ViewChanged):
+            read(context)
+
+    def test_character_preview_requires_bounded_unique_captures(self):
+        valid = self._capture("asset-1")
+        for targets in ((), [valid], (valid, valid), (valid, "asset-2")):
+            with self.subTest(targets=targets), self.assertRaises(ValueError):
+                self._preview(targets)
+        batch = tuple(CapturedTarget(f"extra-{i}", 0) for i in range(MAX_BATCH_TARGETS + 1))
+        self.writer.executemany(
+            "INSERT INTO assets(asset_id,current_path,media_type,sha256,byte_size) "
+            "VALUES(?,?,'image/png','generated',0)",
+            ((t.asset_id, f"/generated/{t.asset_id}.png") for t in batch))
+        self.writer.commit()
+        self.assertEqual(len(self._preview(batch[:-1]).effects), MAX_BATCH_TARGETS)
+        with self.assertRaises(ValueError):
+            self._preview(batch)
+
+    def test_character_preview_refuses_incomplete_or_malformed_credits(self):
+        def targets():
+            return self._capture("asset-3"), self._capture("asset-1")
+
+        self.writer.executemany(
+            "INSERT INTO entities(entity_id,entity_type,name,normalized_name) VALUES(?,'Artist',?,?)",
+            ((f"id-{i}", f"credit-{i}", f"credit-{i}") for i in range(DETAIL_LIST_SIZE)))
+        self.writer.execute("INSERT INTO asset_entities SELECT 'asset-1',entity_id FROM entities "
+                            "WHERE entity_id LIKE 'id-%'")
+        self.writer.commit()
+        with self.assertRaisesRegex(ValueError, "Too many existing credits"):
+            self._preview(targets())
+        self.writer.execute("DELETE FROM asset_entities WHERE entity_id='id-0'")
+        self.writer.commit()
+        self.assertEqual(len(self._preview(targets()).effects[1].credits), DETAIL_LIST_SIZE)
+        self.writer.execute("UPDATE entities SET name=? WHERE entity_id='entity-artist'",
+                            ("Robin\x00hidden",))
+        self.writer.commit()
+        with self.assertRaisesRegex(ValueError, "credit is incomplete"):
+            self._preview(targets())
+
+    def test_character_preview_limits_total_credits_and_utf8_text_across_targets(self):
+        keys = tuple(f"batch-{i}" for i in range(MAX_PREVIEW_CREDITS // DETAIL_LIST_SIZE))
+        self.writer.executemany(
+            "INSERT INTO assets(asset_id,current_path,media_type,sha256,byte_size) "
+            "VALUES(?,?,'image/png','generated',0)", ((k, f"/generated/{k}.png") for k in keys))
+        self.writer.executemany(
+            "INSERT INTO entities(entity_id,entity_type,name,normalized_name) VALUES(?,'Artist',?,?)",
+            ((f"id-{i}", f"credit-{i}", f"credit-{i}") for i in range(DETAIL_LIST_SIZE)))
+        self.writer.executemany(
+            "INSERT INTO asset_entities SELECT ?,entity_id FROM entities WHERE entity_id LIKE 'id-%'",
+            ((k,) for k in keys))
+        self.writer.commit()
+        targets = tuple(self._capture(k) for k in keys)
+        preview = self._preview(targets)
+        self.assertEqual(sum(len(e.credits) for e in preview.effects), MAX_PREVIEW_CREDITS)
+        with self.assertRaisesRegex(ValueError, "Too many existing credits"):
+            self._preview(targets + (self._capture("asset-1"),))
+
+        # Names fit individually. Repeated across the batch they exceed the
+        # byte budget even though the character count remains well below it.
+        prefix = "界" * (MAX_PREVIEW_TEXT_BYTES // MAX_PREVIEW_CREDITS // 3 + 1)
+        self.writer.execute("UPDATE entities SET name=? || name,normalized_name=? || normalized_name "
+                            "WHERE entity_id LIKE 'id-%'", (prefix, prefix))
+        self.writer.commit()
+        targets = tuple(self._capture(k) for k in keys)
+        self.assertEqual(len(self._preview(targets[:-1]).effects), len(keys) - 1)
+        with self.assertRaisesRegex(ValueError, "exceeds .* of text"):
+            self._preview(targets)
 
     def test_read_context_contract_keeps_transaction_with_caller(self):
         with snapshot(self.reader, self.path) as context:

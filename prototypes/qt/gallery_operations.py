@@ -12,7 +12,8 @@ from artarchivist import collections, curation, metadata, catalog, sources as so
 from artarchivist.catalog import connect
 from artarchivist.gallery_query import (count_first_page, later_page,
                                         rank_for_asset, detail_for_asset,
-                                        lookup_taxonomy, lookup_sources)
+                                        lookup_taxonomy, lookup_sources,
+                                        preview_character_assignment)
 from artarchivist.private_eval import PrivateSelectionStore, assert_outside_sources
 from prototypes.qt.gallery_filters import OperationSpec
 
@@ -142,6 +143,7 @@ OPERATIONS = {
     "rank": OperationSpec(False, rank),
     "detail": OperationSpec(False, detail),
     "taxonomy": OperationSpec(False, taxonomy),
+    "character_preview": OperationSpec(False, preview_character_assignment),
     "sources": OperationSpec(False, sources),
     "legacy": OperationSpec(False, legacy_read),
     "mutation": OperationSpec(True, mutation),

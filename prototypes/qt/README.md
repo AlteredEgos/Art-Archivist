@@ -352,7 +352,22 @@ remains a separate regression check.
 ## Captured bulk curation
 
 Ctrl/Shift selection and Ctrl+Space select multiple cards. The gallery shows the
-selection count and focused single-action target. **Bulk rating and favorite…**
+selection count and focused single-action target.
+
+**Preview character assignment…** captures 1–256 loaded artworks in gallery
+order. Find an existing Character by name or alias prefix, or use **Browse**.
+Choose a suggestion and select **Preview assignment**. Review which artworks
+would gain the Character and which already have it. Each entry includes the
+catalog path, ID, revision and current entity credits. This preview is read-only.
+It cannot apply changes or open originals.
+
+Changing the selection leaves the captured list intact. Reopen to capture a
+different selection or after the gallery refreshes. If any target or credit
+cannot be verified, the whole preview is refused. For more than 64 credits on
+one artwork, 1,024 credits total or 512 KiB of text, the preview also refuses
+the group instead of showing partial results.
+
+**Bulk rating and favorite…**
 captures up to 256 displayed IDs/revisions; Keep/clear/set choices require an
 effects preview before atomic apply. Selection/filter changes never retarget it.
 Recent group history persists across reopening and exposes explicit whole-group
