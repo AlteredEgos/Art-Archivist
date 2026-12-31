@@ -10,6 +10,7 @@ from PySide6.QtCore import QEventLoop, QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListView
 
+from artarchivist.catalog import connect
 from benchmarks.generate_catalog import generate
 from prototypes.qt.app import GalleryWindow, ThumbnailWorker
 from prototypes.qt.tests.gallery_wait import close_window_and_wait, wait_for_initial_generation
@@ -27,6 +28,12 @@ class GalleryJumpTests(unittest.TestCase):
         root = Path(temp.name)
         database = root / 'generated.sqlite3'
         generate(database, 767)
+        # The benchmark uses POSIX placeholders. Thumbnail admission needs
+        # native absolute paths, including a drive on Windows.
+        with connect(database) as db:
+            rows = db.execute('SELECT asset_id, current_path FROM assets').fetchall()
+            db.executemany('UPDATE assets SET current_path=? WHERE asset_id=?',
+                           [(str(root / Path(path).name), asset_id) for asset_id, path in rows])
         isolate_thumbnail_authority(self, database, root)
         # Freeze consumption, leaving the real bounded queue and async page reads intact.
         frozen = patch.object(ThumbnailWorker, 'start', return_value=None)
@@ -64,7 +71,14 @@ class GalleryJumpTests(unittest.TestCase):
         self.view.scrollTo(self.model.index(row), QListView.ScrollHint.PositionAtCenter)
 
     def assert_target_first(self, row):
-        self.until(lambda: len(self.queued()) > 1 and self.model.loaded_asset_at(row, request_missing=False))
+        def ready():
+            asset = self.model.loaded_asset_at(row, request_missing=False)
+            if asset is None:
+                return False
+            self.worker.binding(asset)  # Surface invalid fixtures instead of a queue timeout.
+            return len(self.queued()) > 1
+
+        self.until(ready)
         visible = self.view.viewport().rect()
         self.assertTrue(visible.intersects(self.view.visualRect(self.model.index(row))))
         target = self.model.loaded_asset_at(row)
