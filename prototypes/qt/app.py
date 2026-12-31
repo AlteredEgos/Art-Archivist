@@ -3133,6 +3133,9 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._closing = False
         self._thumbnail_close_pending = False
         self._gateway_close_pending = False
+        self._close_retry = QTimer(self)
+        self._close_retry.setSingleShot(True)
+        self._close_retry.timeout.connect(self.close)
         self._recovery_close_pending = False
         self._background_close_pending = False
         self._startup_validated = False
@@ -4128,8 +4131,9 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         if not self.catalog_client.gateway.close_complete:
             if not self._gateway_close_pending:
                 self._gateway_close_pending = True
-                self.catalog_client.gateway.finished.connect(lambda: QTimer.singleShot(0, self.close))
-            QTimer.singleShot(100, self.close)
+                self.catalog_client.gateway.finished.connect(
+                    self._resume_gateway_close, Qt.ConnectionType.QueuedConnection)
+            self._close_retry.start(100)
             self.statusBar().showMessage("Finishing catalog work before closing…")
             event.ignore()
             return
@@ -4140,14 +4144,22 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 remaining = 1
             if remaining:
                 self.statusBar().showMessage("Owned helper cleanup is incomplete; library ownership retained.")
-                QTimer.singleShot(100, self.close)
+                self._close_retry.start(100)
                 event.ignore()
                 return
+        # Manual or signal-driven close can win the race with the fallback.
+        # Never call close again on a released or destroyed window.
+        self._close_retry.stop()
+        self._gateway_close_pending = False
         self.model.close()
         super().closeEvent(event)
         if event.isAccepted() and self._admission_owner is not None:
             self._admission_owner.release_coordinator()
             self._admission_owner = None
+
+    def _resume_gateway_close(self):
+        if self._gateway_close_pending and self._close_retry.isActive():
+            self.close()
 
     def _retry_recovery_close(self):
         self._recovery_close_pending = False

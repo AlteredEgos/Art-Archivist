@@ -5,7 +5,8 @@ import json
 import math
 import shutil
 
-from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtCore import QEvent, QEventLoop, QTimer
+from shiboken6 import isValid
 
 
 DEFAULT_TIMEOUT_MS = 5_000
@@ -268,7 +269,7 @@ def close_windows_and_cleanup(windows, app, directory, *, verify=None,
                               timeout_ms=DEFAULT_TIMEOUT_MS):
     """Close every gateway first; preserve its fixture if any close is incomplete."""
     for window in reversed(windows):
-        close_window_and_wait(window, app, timeout_ms=timeout_ms)
+        dispose_window_and_wait(window, app, timeout_ms=timeout_ms)
     if verify is not None:
         verify()
     shutil.rmtree(directory)
@@ -345,3 +346,14 @@ def close_window_and_wait(window, app, *, timeout_ms=DEFAULT_TIMEOUT_MS):
         gateway.finished.disconnect(loop.quit)
         poll.stop()
         timeout.stop()
+
+
+def dispose_window_and_wait(window, app, *, timeout_ms=DEFAULT_TIMEOUT_MS):
+    """Final fixture teardown only. Some tests still inspect a closed window."""
+    close_window_and_wait(window, app, timeout_ms=timeout_ms)
+    # Closing hides the window. Its timers and children can otherwise survive
+    # into another test, even after the catalog and fixture have been released.
+    window.deleteLater()
+    app.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+    if isValid(window):
+        raise AssertionError("Gallery fixture survived its deferred deletion")

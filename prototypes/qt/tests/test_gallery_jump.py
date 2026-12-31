@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QListView
 from artarchivist.catalog import connect
 from benchmarks.generate_catalog import generate
 from prototypes.qt.app import GalleryWindow, ThumbnailWorker
-from prototypes.qt.tests.gallery_wait import close_window_and_wait, wait_for_initial_generation
+from prototypes.qt.tests.gallery_wait import dispose_window_and_wait, wait_for_initial_generation
 from prototypes.qt.tests.thumbnail_fixture import isolate_thumbnail_authority
 
 
@@ -41,7 +41,7 @@ class GalleryJumpTests(unittest.TestCase):
         self.addCleanup(frozen.stop)
         self.window = GalleryWindow(database, enable_thumbnails=True, cache_root=root / 'cache',
                                     private_root=root / 'private', schedule_application_data_root=root / 'schedule')
-        self.addCleanup(close_window_and_wait, self.window, self.app)
+        self.addCleanup(dispose_window_and_wait, self.window, self.app)
         self.view = self.window.gallery
         self.model = self.window.model
         self.worker = self.window.thumbnails

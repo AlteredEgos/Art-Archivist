@@ -22,7 +22,7 @@ from artarchivist import catalog, external_actions as api
 from prototypes.qt.app import GalleryWindow, main
 from prototypes.qt.external_actions import ExternalActionWorker
 from prototypes.qt.tests.gallery_wait import (
-    close_window_and_wait, wait_for_asset_at, wait_for_generation_after,
+    dispose_window_and_wait, wait_for_asset_at, wait_for_generation_after,
     wait_for_initial_generation, wait_for_rank, wait_for_selected_asset,
     wait_for_startup_validation,
 )
@@ -70,7 +70,7 @@ class ExternalActionUITests(unittest.TestCase):
         if self.window.external_worker is not None:
             self.window.cancel_external_action()
             self.wait(lambda: self.window.external_worker is None)
-        close_window_and_wait(self.window, self.app)
+        dispose_window_and_wait(self.window, self.app)
         self.temp.cleanup()
 
     def wait(self, predicate, timeout=8):
