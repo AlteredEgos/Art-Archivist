@@ -19,7 +19,8 @@ from prototypes.qt.tests.thumbnail_fixture import isolate_thumbnail_authority
 from prototypes.qt.app import GalleryWindow, LibraryLauncher
 from prototypes.qt.source_registration import SourceRegistrationDialog
 from prototypes.qt.tests.gallery_wait import (
-    close_window_and_wait, wait_for_generation_after, wait_for_initial_generation,
+    close_window_and_wait, dispose_widget, dispose_window_and_wait,
+    wait_for_generation_after, wait_for_initial_generation,
     wait_for_gateway_condition, wait_for_review_write, wait_for_selected_asset,
     wait_for_startup_validation,
 )
@@ -55,15 +56,15 @@ class GalleryWorkflowTests(unittest.TestCase):
 
     def test_launcher_creates_library_and_source_dialog_sets_policy(self):
         launcher = LibraryLauncher()
-        self.addCleanup(launcher.close)
+        self.addCleanup(dispose_widget, launcher, self.app)
         created = self.root / "fresh.sqlite3"
         with patch("prototypes.qt.app.QFileDialog.getSaveFileName",
                    return_value=(str(created), "")):
             launcher.create_library()
-        self.assertTrue(created.exists())
         window = launcher.gallery_window
         self.assertIsNotNone(window)
-        self.addCleanup(close_window_and_wait, window, self.app)
+        self.addCleanup(dispose_window_and_wait, window, self.app)
+        self.assertTrue(created.exists())
         wait_for_startup_validation(window)
         def choose_options(dialog):
             self.assertTrue(dialog.recursive_box.isChecked())

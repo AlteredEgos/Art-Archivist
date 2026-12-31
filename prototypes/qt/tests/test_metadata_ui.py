@@ -22,7 +22,7 @@ from artarchivist import metadata
 from prototypes.qt.app import GalleryWindow, LibraryLauncher, MetadataEditor, main
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt.tests.gallery_wait import (
-    close_window_and_wait, dispose_window_and_wait, wait_for_asset_at, wait_for_generation_after,
+    close_window_and_wait, dispose_widget, dispose_window_and_wait, wait_for_asset_at, wait_for_generation_after,
     wait_for_gateway_condition, wait_for_initial_generation, wait_for_rank,
     wait_for_selected_asset,
     wait_for_startup_validation,
@@ -63,7 +63,7 @@ class MetadataUITests(unittest.TestCase):
 
     def editor(self, asset_id=None):
         dialog = MetadataEditor(self.database, asset_id, "fictional one.png" if asset_id else None)
-        self.addCleanup(dialog.close)
+        self.addCleanup(dispose_widget, dialog, self.app)
         return dialog
 
     def create(self, panel, name):
@@ -341,7 +341,7 @@ class MetadataUITests(unittest.TestCase):
             self.assertEqual(reopened.entities.aliases.item(0).text(), f"Saved alias {entity_type}")
         self.assertEqual(metadata.get_asset_metadata(self.database, self.asset_ids[1])["entities"], [])
         launcher = LibraryLauncher()
-        self.addCleanup(launcher.close)
+        self.addCleanup(dispose_widget, launcher, self.app)
         self.addCleanup(self._dispose_launcher_gallery, launcher)
         with patch("prototypes.qt.app.QFileDialog.getOpenFileName", return_value=(str(self.database), "")), \
                 patch("prototypes.qt.app.QMessageBox.information") as information:
@@ -489,7 +489,7 @@ class MetadataUITests(unittest.TestCase):
             with self.subTest(version=version), ExitStack() as cleanup:
                 path, original = self.legacy_catalog(version)
                 launcher = LibraryLauncher()
-                cleanup.callback(launcher.close)
+                cleanup.callback(dispose_widget, launcher, self.app)
                 cleanup.callback(self._dispose_launcher_gallery, launcher)
                 real_show = launcher._show_gallery
                 constructed = []
@@ -540,7 +540,7 @@ class MetadataUITests(unittest.TestCase):
             with self.subTest(path=path.name):
                 before = path.read_bytes() if path.exists() else None
                 launcher = LibraryLauncher()
-                self.addCleanup(launcher.close)
+                self.addCleanup(dispose_widget, launcher, self.app)
                 with patch("prototypes.qt.app.QFileDialog.getOpenFileName", return_value=(str(path), "")), \
                         patch("prototypes.qt.app.QMessageBox.warning") as warning, \
                         patch.object(launcher, "_show_gallery") as constructed:
@@ -554,7 +554,7 @@ class MetadataUITests(unittest.TestCase):
         for action in ("open", "create"):
             with self.subTest(action=action):
                 launcher = LibraryLauncher()
-                self.addCleanup(launcher.close)
+                self.addCleanup(dispose_widget, launcher, self.app)
                 previous = Mock()
                 previous.close.return_value = False
                 launcher.gallery_window = previous
@@ -650,7 +650,7 @@ class MetadataUITests(unittest.TestCase):
 
     def test_launcher_failure_surfaces_preserved_backup_without_construction(self):
         launcher = LibraryLauncher()
-        self.addCleanup(launcher.close)
+        self.addCleanup(dispose_widget, launcher, self.app)
         backup = self.root / "verified-backup.private.sqlite3"
         failure = CatalogMigrationError("Fictional upgrade failure", backup_path=backup)
         with patch("prototypes.qt.app.QFileDialog.getOpenFileName", return_value=(str(self.database), "")), \
