@@ -294,6 +294,179 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertEqual(self.window.model._generation, previous)
         self.assertEqual(len(self.window.search_box.text()), 513)
 
+    def test_entity_type_scopes_empty_browse_before_paging_and_restarts_on_change(self):
+        self.until(lambda: self.window.model._actionable)
+        with connect(self.database) as db:
+            db.executemany(
+                "INSERT INTO entities(entity_id,entity_type,name,normalized_name) VALUES(?,?,?,?)",
+                ((f"{kind}-{i:03}", kind, f"Robin {i:03}", f"robin {i:03}")
+                 for kind in ("Artist", "Character") for i in range(65)))
+        picker = self.window.gallery_entity_picker
+        scope = picker.entity_type_box
+        self.assertIsNone(scope.currentData())
+        scope.setFocus()
+        QTest.keyClick(scope, Qt.Key.Key_Tab)
+        self.assertTrue(picker.text.hasFocus())
+        for kind in ("Character", "Artist"):
+            scope.setCurrentIndex(scope.findData(kind))
+            self.until(lambda: not picker._loading and picker.results.count() == 64
+                       and picker.more.isEnabled())
+            self.assertEqual([picker.results.item(i).text() for i in range(64)],
+                             [f"Robin {i:03} · {kind}" for i in range(64)])
+            picker.more.click()
+            self.until(lambda: not picker._loading and picker.results.count() == 1)
+            self.assertEqual(picker.results.item(0).text(), f"Robin 064 · {kind}")
+            self.assertFalse(picker.more.isEnabled())
+        picker.clear_button.click()
+        self.assertIsNone(scope.currentData())
+        self.assertEqual(picker.results.count(), 0)
+
+    def test_long_entity_keeps_short_alias_for_browse(self):
+        self._check_long_entity_browse("W" * 129, "Redw")
+
+    def test_long_entity_after_casefold_keeps_short_alias_for_browse(self):
+        self._check_long_entity_browse("ß" * 65, "Redw")
+
+    def test_long_entity_from_empty_browse_requires_resolution_after_type_change(self):
+        self._check_long_entity_browse("W" * 256, "")
+
+    def _check_long_entity_browse(self, name, prefix):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        identifier = metadata.create_entity(self.database, "Character", name)["entity_id"]
+        metadata.add_entity_alias(self.database, identifier, "Redwing")
+        with connect(self.database) as db:
+            db.execute("INSERT INTO asset_entities(asset_id,entity_id) VALUES('generated-0000',?)",
+                       (identifier,))
+        picker = self.window.gallery_entity_picker
+        scope = picker.entity_type_box
+        picker.text.setText(prefix)
+        scope.setCurrentIndex(scope.findData("Character"))
+        self.until(lambda: not picker._loading and picker.results.count() == 1)
+        QTest.keyClick(picker.text, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, identifier)
+        self.assertEqual(picker.selected_label, f"{name} · Character")
+        self.assertEqual(picker.text.text(), prefix)
+        picker.browse.click()
+        self.until(lambda: not picker._loading and picker.results.isVisible()
+                   and picker.results.count() == 1)
+        QTest.keyClick(picker.text, Qt.Key.Key_Escape)
+        self.assertFalse(picker.results.isVisible())
+        self.assertIn(f"Selected {name} · Character", picker.feedback.text())
+        self.assertIn("suggestions", picker.feedback.text())
+        with patch.object(picker.client, "submit", return_value=(None, "Lookup busy")):
+            picker.browse.click()
+        self.assertIn("Lookup busy", picker.feedback.text())
+        self.assertIn(f"Selected {name} · Character", picker.feedback.text())
+        self.assertEqual(picker.selected_id, identifier)
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.entity_id == identifier)
+        self.assertEqual(model.rowCount(), 1)
+        picker.browse.click()
+        self.until(lambda: not picker._loading and picker.results.isVisible())
+        QTest.keyClick(picker.results, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, identifier)
+
+        previous = model._generation
+        for kind in ("Artist", "Character"):
+            scope.setCurrentIndex(scope.findData(kind))
+            self.until(lambda: not picker._loading)
+            self.assertIsNone(picker.selected_id)
+            self.assertNotIn("Selected", picker.feedback.text())
+            self.window.apply_filters_button.click()
+            self.assertEqual(model._generation, previous)
+            self.assertEqual(model._query.entity_id, identifier)
+        if prefix:
+            picker.clear_button.click()
+        else:
+            QTest.keyClick(picker.text, Qt.Key.Key_Escape)
+            self.assertFalse(picker.results.isVisible())
+            QTest.keyClick(picker.text, Qt.Key.Key_Escape)
+        self.assertIsNone(scope.currentData())
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model.rowCount() == 300)
+        self.assertIsNone(model._query.entity_id)
+
+    def test_late_entity_page_cannot_replace_new_type_results(self):
+        self.until(lambda: self.window.model._actionable)
+        metadata.create_entity(self.database, "Character", "Robin")
+        metadata.create_entity(self.database, "Artist", "Robin")
+        picker = self.window.gallery_entity_picker
+        pending = []
+        submit = picker.client.submit
+
+        def defer(category, operation, args, **kwargs):
+            callback = kwargs["callback"]
+            kwargs["callback"] = lambda reply: pending.append((callback, reply))
+            return submit(category, operation, args, **kwargs)
+
+        with patch.object(picker.client, "submit", side_effect=defer):
+            picker.text.setText("Robin")
+        self.until(lambda: bool(pending))
+        callback, reply = pending.pop()
+        self.assertEqual(len(reply.value.rows), 2)
+        scope = picker.entity_type_box
+        scope.setCurrentIndex(scope.findData("Character"))
+        self.until(lambda: not picker._loading and picker.results.count() == 1)
+        callback(reply)
+        self.assertEqual(picker.results.count(), 1)
+        self.assertEqual(picker.results.item(0).text(), "Robin · Character")
+
+    def test_entity_alias_choice_combines_with_facet_and_type_change_requires_resolution(self):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        artist = "00000000-0000-4000-8000-000000000001"
+        character = "00000000-0000-4000-8000-000000000002"
+        with connect(self.database) as db:
+            for kind, identifier in (("Artist", artist), ("Character", character)):
+                db.execute("INSERT INTO entities(entity_id,entity_type,name,normalized_name) "
+                           "VALUES(?,?,'Robin','robin')", (identifier, kind))
+                db.execute("INSERT INTO entity_aliases(entity_id,entity_type,alias,normalized_alias) "
+                           "VALUES(?,?,'Redwing','redwing')", (identifier, kind))
+            db.executemany("INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,?)",
+                           [('generated-0000', artist), ('generated-0001', character),
+                            ('generated-0002', character)])
+            db.execute("UPDATE assets SET favorite=1 WHERE asset_id IN ('generated-0000','generated-0002')")
+        picker = self.window.gallery_entity_picker
+        scope = picker.entity_type_box
+        picker.text.setText("Redw")
+        self.until(lambda: not picker._loading and picker.results.count() == 2)
+        scope.setCurrentIndex(scope.findData("Character"))
+        self.until(lambda: not picker._loading and picker.results.count() == 1)
+        QTest.keyClick(picker.text, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, character)
+        picker.browse.click()
+        self.until(lambda: not picker._loading and picker.results.isVisible()
+                   and picker.results.count() == 1)
+        self.assertEqual(picker.results.item(0).text(), "Robin · Character")
+        QTest.keyClick(picker.results, Qt.Key.Key_Return)
+        favorites = self.window.favorite_filter_box
+        favorites.setCurrentIndex(favorites.findData(curation.FavoriteFilter.FAVORITES))
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.entity_id == character)
+        self.assertEqual(model.rowCount(), 1)
+        self.assertEqual(model.asset_at(0)["asset_id"], "generated-0002")
+
+        previous = model._generation
+        scope.setCurrentIndex(scope.findData("Artist"))
+        self.assertIsNone(picker.selected_id)
+        self.assertEqual(picker.text.text(), "Robin")
+        self.until(lambda: not picker._loading and picker.results.count() == 1
+                   and "Artist" in picker.results.item(0).text())
+        self.window.apply_filters_button.click()
+        self.assertEqual(model._generation, previous)
+        self.assertEqual(model._query.entity_id, character)
+        QTest.mouseClick(picker.results.viewport(), Qt.MouseButton.LeftButton,
+                         pos=picker.results.visualItemRect(picker.results.item(0)).center())
+        self.assertEqual(picker.selected_id, artist)
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.entity_id == artist)
+        self.assertEqual(model.asset_at(0)["asset_id"], "generated-0000")
+        self.window.clear_filters_button.click()
+        self.until(lambda: model._actionable and model.rowCount() == 300)
+        self.assertIsNone(scope.currentData())
+        self.assertIsNone(picker.selected_id)
+
     def test_taxonomy_lookup_replaces_sixty_four_rows_and_keyboard_return_applies(self):
         self.until(lambda: self.window.model._actionable)
         with connect(self.database) as db:
@@ -349,6 +522,9 @@ class GalleryFilterWindowTests(unittest.TestCase):
             if parent == "share":
                 picker.browse.click()
             self.until(lambda: results.isVisible() and not picker._loading and results.count() == 2)
+            if parent == "share":
+                self.assertIn("local", picker.feedback.text())
+                self.assertIn("suggestions", picker.feedback.text())
             labels = [results.item(i).text() for i in range(2)]
             for name in sources:
                 self.assertEqual(sum(name in label and "Exports" in label for label in labels), 1)
