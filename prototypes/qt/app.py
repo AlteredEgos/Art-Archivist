@@ -2828,6 +2828,19 @@ class _SnapshotInitialization(QThread):
             self.result = _SnapshotInitializationResult(error=type(exc).__name__ + ': ' + str(exc))
 
 
+def _character_summary(detail):
+    # The bounded detail may omit assignments. Never infer an empty set from it.
+    if detail.incomplete:
+        return "Characters: Assignment unknown"
+    names = [entity["name"] for entity in detail.value["metadata"]["entities"]
+             if entity["entity_type"] == "Character"]
+    if not names:
+        return "Characters: None assigned"
+    visible = [name if len(name) <= 48 else name[:47] + "…" for name in names[:3]]
+    remaining = f" (+{len(names) - 3} more)" if len(names) > 3 else ""
+    return "Characters: " + ", ".join(visible) + remaining
+
+
 class GalleryWindow(ExternalActionsMixin, QMainWindow):
     snapshotInitializationFinished = Signal()
     def __init__(self, database: Path, *, enable_thumbnails: bool = False,
@@ -3144,6 +3157,11 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.model.modelReset.connect(self._update_collection_controls)
         self._update_collection_controls()
 
+        self.character_summary = QLabel()
+        self.character_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.character_summary.setWordWrap(True)
+        self.character_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.character_summary.setAccessibleName("Assigned characters")
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setAccessibleName("Selected asset details")
@@ -3160,6 +3178,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.curate_button.clicked.connect(self._curate_selected)
         side = QWidget()
         side_layout = QVBoxLayout(side)
+        side_layout.addWidget(self.character_summary)
         side_layout.addWidget(self.detail, 3)
         self.inspect_button = QPushButton("Inspect full image…")
         self.inspect_button.setAccessibleName("Inspect selected original image")
@@ -3291,12 +3310,17 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 cleaned()
             raise
 
+    def _invalidate_detail(self):
+        self._detail_ready_key = None
+        if hasattr(self, "character_summary"):
+            self.character_summary.clear()
+
     def _update_action_controls(self, *_args):
         if not hasattr(self, "gallery") or self._closing:
             return
         ready = self.model._actionable and not self._mutation_pending
         if not ready:
-            self._detail_ready_key = None
+            self._invalidate_detail()
             if hasattr(self, "detail"):
                 self.detail.setPlainText("Updating catalog view…")
             for name in ("inspect_button", "cached_button", "curation_button",
@@ -3320,6 +3344,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
 
     def _catalog_failed(self, message: str):
         if not self._closing:
+            self._invalidate_detail()
             self.statusBar().showMessage(f"Catalog unavailable: {message}")
             self.detail.setPlainText(f"Catalog unavailable: {message}")
 
@@ -3422,7 +3447,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._bulk_restore_intent = None
         if self._bulk_restore_dispose is not None:
             self._bulk_restore_dispose()
-        self._detail_ready_key = None
+        self._invalidate_detail()
         self._clear_gallery_selection()
         self.detail.clear()
         self._last_filter_refusal = None
@@ -3461,7 +3486,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._bulk_restore_intent = None
         if self._bulk_restore_dispose is not None:
             self._bulk_restore_dispose()
-        self._detail_ready_key = None
+        self._invalidate_detail()
 
     def _model_reset_started(self):
         self._model_reset_in_progress = True
@@ -3998,7 +4023,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
     def _show_detail(self, current, previous=None):
         if self._closing:
             return
-        self._detail_ready_key = None
+        self._invalidate_detail()
         if not current.isValid():
             self.detail.clear()
             self.inspect_button.setEnabled(False)
@@ -4029,12 +4054,13 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 return
             if error or value is None or not value.value["asset"].get("targetable", False):
                 self.detail.setPlainText(error or value.reason or "Catalog detail unavailable")
-                self._detail_ready_key = None
+                self._invalidate_detail()
                 self._update_selection_controls()
                 self._update_collection_controls()
                 self._update_external_controls()
                 return
             self._detail_ready_key = (generation, token, selected_id, revision)
+            self.character_summary.setText(_character_summary(value))
             self.detail.setPlainText((value.reason + "\n" if value.incomplete else "") +
                                      json.dumps(value.value, indent=2))
             self.inspect_button.setEnabled(not self._restore_pending and
