@@ -2650,7 +2650,7 @@ class GalleryFilterPicker(QWidget):
 
     def __init__(self, client: GalleryCatalogClient, kind: str, parent=None):
         super().__init__(parent)
-        if kind not in ("tag", "entity", "source"):
+        if kind not in ("tag", "entity", "source", "character"):
             raise ValueError("Unknown gallery picker")
         self.client, self.kind = client, kind
         self.selected_id = None
@@ -2681,7 +2681,8 @@ class GalleryFilterPicker(QWidget):
         self.more.clicked.connect(self._next_page)
         self.clear_button = QPushButton("Clear")
         self.clear_button.clicked.connect(self.clear_choice)
-        self.feedback = QLabel("All")
+        self._empty_feedback = "No Character selected" if kind == "character" else "All"
+        self.feedback = QLabel(self._empty_feedback)
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
         self.feedback.setWordWrap(True)
         self.feedback.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -2736,11 +2737,10 @@ class GalleryFilterPicker(QWidget):
         self.results.hide()
         self.changed.emit()
         if value or browse:
-            self.feedback.setText("Resolve a canonical choice before Apply.")
             self._request(None)
         else:
             self._loading = False
-            self.feedback.setText("All")
+            self.feedback.setText(self._empty_feedback)
 
     def clear_choice(self):
         if self.entity_type_box is not None:
@@ -2758,7 +2758,7 @@ class GalleryFilterPicker(QWidget):
         self.results.clear()
         self.results.hide()
         self.more.setEnabled(False)
-        self.feedback.setText("All")
+        self.feedback.setText(self._empty_feedback)
         self.changed.emit()
 
     def set_choice(self, identifier, label, *, lookup_text=None):
@@ -2773,7 +2773,7 @@ class GalleryFilterPicker(QWidget):
         self.unresolved = identifier is None and bool(self.text.text())
         self.results.hide()
         self.more.setEnabled(False)
-        self.feedback.setText(f"Selected {label}" if identifier is not None else "All")
+        self.feedback.setText(f"Selected {label}" if identifier is not None else self._empty_feedback)
         self.changed.emit()
 
     def _first_page(self):
@@ -2815,6 +2815,8 @@ class GalleryFilterPicker(QWidget):
         else:
             category, operation = RequestClass.TAXONOMY, "taxonomy"
             entity_type = self.entity_type_box.currentData() if self.entity_type_box is not None else None
+            if self.kind == "character":
+                entity_type = "Character"
             args = (LookupKind.TAG if self.kind == "tag" else LookupKind.ENTITY,
                     prefix, cursor, entity_type)
 
@@ -2869,7 +2871,7 @@ class GalleryFilterPicker(QWidget):
         if item is None or not bool(item.flags() & Qt.ItemFlag.ItemIsEnabled):
             return
         identifier, lookup_text = item.data(Qt.ItemDataRole.UserRole)
-        if self.kind == "entity":
+        if self.kind in ("entity", "character"):
             # Canonical labels may exceed the prefix limit before or after case folding.
             try:
                 prefix = normalize_lookup_text(lookup_text)
@@ -2884,6 +2886,125 @@ class GalleryFilterPicker(QWidget):
             self._choose(self.results.currentItem())
         else:
             self.applyRequested.emit()
+
+
+class CharacterPreviewDialog(QDialog):
+    """Read-only assignment effects for a fixed set of gallery targets."""
+
+    def __init__(self, window, targets):
+        super().__init__(window)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle("Preview character assignment")
+        self.resize(780, 560)
+        self._window = window
+        self._token = window.model._token
+        self._targets = targets
+        self._epoch = 0
+        self._captured = "\n".join(
+            f"{i}. ID {target.asset_id!r} · revision {target.revision}"
+            for i, target in enumerate(targets, 1))
+        layout = QVBoxLayout(self)
+        note = QLabel(f"Preview only · {len(targets)} captured. No changes will be saved. "
+                      "Reopen to use a different selection.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.picker = GalleryFilterPicker(window.catalog_client, "character", self)
+        self.picker.catalogInvalidated.connect(window._picker_catalog_invalidated)
+        self.picker.changed.connect(self._choice_changed)
+        layout.addWidget(self.picker)
+        self.preview_button = QPushButton("Preview assignment")
+        self.preview_button.clicked.connect(self.preview)
+        layout.addWidget(self.preview_button)
+        self.feedback = QLabel()
+        self.feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.feedback.setWordWrap(True)
+        self.feedback.setAccessibleName("Character preview status")
+        layout.addWidget(self.feedback)
+        self.effects = QPlainTextEdit()
+        self.effects.setReadOnly(True)
+        self.effects.setAccessibleName("Captured artworks and character assignment effects")
+        layout.addWidget(self.effects, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+        self._choice_changed()
+        self.picker.text.setFocus()
+        window.model.actionabilityChanged.connect(self._view_changed)
+
+    def _view_changed(self, ready):
+        if not ready:
+            self._epoch += 1
+            self.picker.setEnabled(False)
+            self.preview_button.setEnabled(False)
+            self.effects.clear()
+            self.feedback.setText("Gallery changed. Close and reopen for a fresh preview.")
+
+    def _choice_changed(self):
+        if not self.picker.isEnabled():
+            return
+        self._epoch += 1
+        self.effects.setPlainText(self._captured)
+        chosen = self.picker.selected_id is not None
+        self.preview_button.setEnabled(chosen)
+        self.feedback.setText("Ready to preview the captured artworks." if chosen else
+                              "Choose a Character by name or alias.")
+
+    def preview(self):
+        window = self._window
+        model = window.model
+        if (not self.isVisible() or not self.preview_button.isEnabled() or
+                not model._actionable or self._token != model._token or window._mutation_pending):
+            return
+        self._epoch += 1
+        epoch = self._epoch
+        character_id = self.picker.selected_id
+        self.preview_button.setEnabled(False)
+        self.effects.setPlainText(self._captured)
+        self.feedback.setText("Checking all captured artworks…")
+
+        def received(reply):
+            if (not qt_is_valid(self) or not self.isVisible() or window._closing or
+                    epoch != self._epoch or self._token != model._token):
+                return
+            if model._view_changed(reply.status) or reply.status == "stale_target":
+                model._invalidate_changed_view(reply.status, reply.message)
+                return
+            self.preview_button.setEnabled(True)
+            if reply.status != "ok":
+                self.feedback.setText(f"Preview unavailable. {reply.message or reply.status}")
+                return
+            result = reply.value
+            if (reply.file_identity != self._token.file_identity or
+                    reply.data_version != self._token.data_version or
+                    result.character_id != character_id or
+                    tuple(effect.target for effect in result.effects) != self._targets):
+                self.feedback.setText("Preview unavailable. The captured selection could not be verified.")
+                return
+            already = sum(effect.already_assigned for effect in result.effects)
+            self.feedback.setText(f"{result.character_name!r} · ID {character_id!r}\n"
+                                  f"Would add to {len(self._targets) - already} · Already assigned to {already}")
+            lines = []
+            for number, effect in enumerate(result.effects, 1):
+                action = "Already assigned" if effect.already_assigned else "Would add"
+                lines.extend((f"{number}. {action} · {effect.path!r}",
+                              f"ID {effect.target.asset_id!r} · revision {effect.target.revision}"))
+                if effect.credits:
+                    lines.append("Current credits")
+                    lines.extend(f"    {kind} · {name!r}" for _, kind, name in effect.credits)
+                else:
+                    lines.append("    No current entity credits")
+                lines.append("")
+            self.effects.setPlainText("\n".join(lines))
+
+        _, reason = window.catalog_client.submit(
+            RequestClass.TAXONOMY, "character_preview",
+            (self._token.query, self._token, model._reader_incarnation, self._token.generation,
+             self._targets, character_id), generation=self._token.generation, callback=received)
+        if reason:
+            self.preview_button.setEnabled(True)
+            self.feedback.setText(f"Preview unavailable. {reason}")
 
 
 _FAILED_STARTUP_WINDOWS = []
@@ -3311,6 +3432,11 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.selection_label.setWordWrap(True)
         self.selection_label.setAccessibleName("Gallery selection count and focused action target")
         side_layout.addWidget(self.selection_label)
+        self.character_preview_button = QPushButton("Preview character assignment…")
+        self.character_preview_button.setEnabled(False)
+        self.character_preview_button.clicked.connect(self.preview_character_assignment)
+        self.character_preview_dialog = None
+        side_layout.addWidget(self.character_preview_button)
         self.bulk_curation_button = QPushButton("Bulk rating and favorite…")
         self.bulk_curation_button.setObjectName("editBulkCuration")
         self.bulk_curation_button.setAccessibleName("Edit captured selected ratings and favorites")
@@ -3426,7 +3552,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             if hasattr(self, "detail"):
                 self.detail.setPlainText("Updating catalog view…")
             for name in ("inspect_button", "cached_button", "curation_button",
-                         "compare_button", "bulk_curation_button", "metadata_button",
+                         "compare_button", "bulk_curation_button", "character_preview_button", "metadata_button",
                          "curate_button", "group_history_button"):
                 control = getattr(self, name, None)
                 if control is not None:
@@ -3886,6 +4012,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             self._bulk_restore_dispose()
         self._pending_bulk_restore = None
         self._bulk_restore_intent = None
+        if self.character_preview_dialog is not None and qt_is_valid(self.character_preview_dialog):
+            self.character_preview_dialog.close()
         if self.bulk_curation_dialog is not None:
             self.bulk_curation_dialog.close()
         if self.comparison_dialog is not None and not self.comparison_dialog.close():
@@ -4567,9 +4695,28 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                             all((asset := self.model.loaded_asset_at(index.row())) is not None
                                 and asset.get("targetable", False)
                                 for index in self.gallery.selectionModel().selectedIndexes()))
+        self.character_preview_button.setEnabled(bool(loaded_selection))
         self.bulk_curation_button.setEnabled(bool(loaded_selection))
         self.compare_button.setEnabled(bool(loaded_selection and count == 2))
         self.curate_button.setEnabled(ready and self._selected_asset() is not None)
+
+    def preview_character_assignment(self):
+        if self._closing or self._mutation_pending or self.model._token is None:
+            return
+        captured = self._capture_bulk_selection()
+        if captured is None:
+            self.selection_label.setText(
+                f"Select 1–{curation.MAX_BATCH_TARGETS} loaded artworks to preview character assignment.")
+            return
+        try:
+            targets = tuple(curation.CapturedTarget(*pair) for pair in captured[0])
+        except ValueError:
+            self.selection_label.setText("Unable to capture every artwork ID and revision.")
+            return
+        if self.character_preview_dialog is not None and qt_is_valid(self.character_preview_dialog):
+            self.character_preview_dialog.close()
+        self.character_preview_dialog = CharacterPreviewDialog(self, targets)
+        self.character_preview_dialog.show()
 
     def _open_bulk_dialog(self, targets, *, history_only=False):
         if self.bulk_curation_dialog is not None:

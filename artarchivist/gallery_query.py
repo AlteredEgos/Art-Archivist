@@ -14,7 +14,7 @@ import sqlite3
 import unicodedata
 from typing import Any
 
-from .curation import FavoriteFilter, RatingFilter, RatingMode
+from .curation import MAX_BATCH_TARGETS, CapturedTarget, FavoriteFilter, RatingFilter, RatingMode
 from .metadata import ENTITY_TYPES
 from .catalog import require_current_catalog, is_restored_root_review_detail
 
@@ -24,6 +24,8 @@ LOOKUP_SIZE = 64
 DETAIL_LIST_SIZE = 64
 MAX_ROW_TEXT_BYTES = 6_144
 MAX_DETAIL_BYTES = 65_536
+MAX_PREVIEW_CREDITS = 1_024
+MAX_PREVIEW_TEXT_BYTES = 512 * 1_024
 OVERFLOW_TEXT = "[unavailable: oversized catalog text]"
 REVIEW_STATES = frozenset(("new", "needs_review", "reviewed", "organized", "ignored", "error"))
 MEDIA_TYPES = frozenset(("image/png", "image/jpeg", "image/gif", "image/webp"))
@@ -179,6 +181,21 @@ class GalleryDetail:
     value: dict[str, Any]
     incomplete: bool
     reason: str = ""
+
+
+@dataclass(frozen=True)
+class CharacterAssignmentEffect:
+    target: CapturedTarget
+    path: str
+    credits: tuple[tuple[str, str, str], ...]  # entity ID, type, display name
+    already_assigned: bool
+
+
+@dataclass(frozen=True)
+class CharacterAssignmentPreview:
+    character_id: str
+    character_name: str
+    effects: tuple[CharacterAssignmentEffect, ...]
 
 
 @dataclass(frozen=True)
@@ -538,6 +555,96 @@ def detail_for_asset(db: sqlite3.Connection, context: Any, query: GalleryQuery,
     context.check()
     return GalleryDetail(token, asset_id, revision, value, incomplete,
                          "Catalog detail has unavailable or excess records" if incomplete else "")
+
+
+def _preview_field(expression: str) -> str:
+    # Refuse missing or oversized credits, even if the real name happens to
+    # match the gallery's display placeholder.
+    return f"CASE WHEN NOT {_field_overflow(expression, 256, 1_024)} THEN {expression} END"
+
+
+def preview_character_assignment(
+    db: sqlite3.Connection, context: Any, query: GalleryQuery, token: ViewToken,
+    reader_incarnation: str, generation: int, targets: tuple[CapturedTarget, ...],
+    character_id: str,
+) -> CharacterAssignmentPreview:
+    """Describe all captured targets in order, or refuse the entire read."""
+    compiled = _current_view(db, context, query, token, reader_incarnation, generation)
+    if type(targets) is not tuple or not 1 <= len(targets) <= MAX_BATCH_TARGETS:
+        raise ValueError(f"Capture between 1 and {MAX_BATCH_TARGETS} targets as a tuple")
+    for target in targets:
+        if type(target) is not CapturedTarget:
+            raise ValueError("Every target requires a captured asset ID and revision")
+        _optional_text(target.asset_id, "Asset ID", 256)
+    revisions = {target.asset_id: target.revision for target in targets}
+    if len(revisions) != len(targets):
+        raise ValueError("Duplicate captured asset IDs are not allowed")
+    _optional_text(character_id, "Character ID", 256)
+    if not character_id:
+        raise ValueError("Character ID is required")
+    candidate = db.execute(
+        f"SELECT {_preview_field('name')} FROM entities WHERE entity_id=? AND entity_type='Character'",
+        (character_id,),
+    ).fetchone()
+    if candidate is None:
+        raise StaleFilter("Selected Character is unavailable; choose it again")
+    if type(candidate[0]) is not str or not candidate[0]:
+        raise ValueError("Character name is unavailable or oversized")
+    character_name = candidate[0]
+    text_bytes = len(character_id.encode()) + len(character_name.encode())
+    context.check()
+
+    # Reuse the exact gallery predicates and row targetability checks. Never
+    # recapture from the current page, selection indices or a path.
+    placeholders = ",".join("?" for _ in targets)
+    where = " AND " if compiled.where_sql else " WHERE "
+    sql = _page_sql(compiled, extra=where + f"assets.asset_id IN ({placeholders}) LIMIT ?")
+    paths: dict[str, str] = {}
+    for row in db.execute(sql, (*compiled.params, *revisions, len(targets) + 1)):
+        context.check()
+        asset_id, path = row["asset_id"], row["current_path"]
+        if row["overflow"] or type(path) is not str or not path:
+            raise ValueError("Captured gallery row is incomplete or oversized")
+        if asset_id in paths or revisions.get(asset_id) != row["revision"]:
+            raise StaleTarget("Captured gallery target changed or left this view")
+        paths[asset_id] = path
+        text_bytes += len(asset_id.encode()) + len(path.encode())
+        if text_bytes > MAX_PREVIEW_TEXT_BYTES:
+            raise ValueError("Character preview exceeds 512 KiB of text")
+    if paths.keys() != revisions.keys():
+        raise StaleTarget("Captured gallery target changed or left this view")
+
+    # Limit before sorting. A left join makes a broken assignment visible as
+    # incomplete instead of erroneously reporting an unassigned artwork.
+    credits: dict[str, list[tuple[str, str, str]]] = {key: [] for key in revisions}
+    columns = ",".join(_preview_field(field) for field in ("e.entity_id", "e.entity_type", "e.name"))
+    rows = db.execute(
+        f"SELECT ae.asset_id,{columns} FROM asset_entities ae "
+        "LEFT JOIN entities e ON e.entity_id=ae.entity_id "
+        f"WHERE ae.asset_id IN ({placeholders}) LIMIT ?",
+        (*revisions, MAX_PREVIEW_CREDITS + 1),
+    )
+    for count, (asset_id, entity_id, kind, name) in enumerate(rows, 1):
+        context.check()
+        if count > MAX_PREVIEW_CREDITS or len(credits[asset_id]) >= DETAIL_LIST_SIZE:
+            raise ValueError("Too many existing credits for a complete character preview")
+        credit = (entity_id, kind, name)
+        if kind not in ENTITY_TYPES or any(type(field) is not str or not field for field in credit):
+            raise ValueError("Existing credit is incomplete or oversized")
+        text_bytes += sum(len(field.encode()) for field in credit)
+        if text_bytes > MAX_PREVIEW_TEXT_BYTES:
+            raise ValueError("Character preview exceeds 512 KiB of text")
+        credits[asset_id].append(credit)
+
+    effects = []
+    for target in targets:
+        current = credits[target.asset_id]
+        current.sort(key=lambda item: (unicodedata.normalize("NFC", item[2].casefold()), item[1], item[0]))
+        effects.append(CharacterAssignmentEffect(
+            target, paths[target.asset_id], tuple(current), any(item[0] == character_id for item in current),
+        ))
+    context.check()
+    return CharacterAssignmentPreview(character_id, character_name, tuple(effects))
 
 
 def normalize_lookup_text(value: str) -> str:
