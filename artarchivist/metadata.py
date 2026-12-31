@@ -3,12 +3,17 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 import json
 import sqlite3
 import unicodedata
 import uuid
 
-from .catalog import connect
+from .catalog import connect, library_identity
+from .curation import MAX_BATCH_TARGETS
+
+if TYPE_CHECKING:
+    from .gallery_query import CharacterAssignmentPreview
 
 
 ENTITY_TYPES = ("Character", "Artist", "Project", "Location", "Client", "Franchise")
@@ -292,3 +297,163 @@ def preview_metadata_names(asset_metadata: dict, included_fields=()) -> dict:
     if len(json.dumps(names, ensure_ascii=False).encode("utf-8")) > 65536:
         raise ValueError("Name preview exceeds the 64 KiB text limit")
     return {key: list(names[key]) for key, _ in NAME_PREVIEW_FIELDS if key in included_fields}
+
+
+class CharacterBatchConflict(ValueError):
+    """A captured preview or inspected undo group is no longer current."""
+
+
+def _batch_id(value: str) -> str:
+    if type(value) is not str or len(value) != 36 or str(uuid.UUID(value, version=4)) != value:
+        raise ValueError("Character batch ID must be canonical UUID4 text")
+    return value
+
+
+def _file_identity(database: Path) -> tuple[int, int]:
+    info = Path(database).stat()
+    return info.st_dev, info.st_ino
+
+
+@contextmanager
+def _batch_transaction(database: Path, *, write=False):
+    # A copy can have the same library UUID, asset IDs, revisions and receipts.
+    # Never carry a preview or inspected undo across a file replacement.
+    identity = _file_identity(database)
+    with _transaction(database, write=write) as db:
+        if _file_identity(database) != identity:
+            raise CharacterBatchConflict("Catalog file changed while opening")
+        yield db, identity
+        if _file_identity(database) != identity:
+            raise CharacterBatchConflict("Catalog file changed during Character operation")
+
+
+def apply_character_batch(database: Path, plan: CharacterAssignmentPreview, batch_id: str) -> dict:
+    """Add only missing Character links. The caller retains a unique receipt ID."""
+    # The gallery reader imports this module's entity vocabulary.
+    from .gallery_query import recheck_character_assignment
+
+    _batch_id(batch_id)
+    with _batch_transaction(database, write=True) as (db, identity):
+        if db.execute("SELECT 1 FROM character_batches WHERE batch_id=?", (batch_id,)).fetchone():
+            raise CharacterBatchConflict("Character batch ID already recorded. Inspect its history.")
+        try:
+            current = recheck_character_assignment(db, plan, identity)
+        except ValueError as exc:
+            raise CharacterBatchConflict("Character preview changed or invalid. Preview again.") from exc
+        count, changed = len(current.effects), current.changed_count
+        if not changed:
+            return {"changed": False, "batch_id": None, "target_count": count, "changed_count": 0}
+
+        db.execute("INSERT INTO character_batches(batch_id,character_id,character_name,"
+                   "target_count,changed_count) VALUES(?,?,?,?,?)",
+                   (batch_id, current.character_id, current.character_name, count, changed))
+        db.executemany(
+            "INSERT INTO character_batch_items(batch_id,asset_id,position,captured_path,"
+            "was_assigned,before_revision,expected_revision) VALUES(?,?,?,?,?,?,?)",
+            ((batch_id, effect.target.asset_id, index, effect.path, int(effect.already_assigned),
+              effect.target.revision, effect.target.revision + int(not effect.already_assigned))
+             for index, effect in enumerate(current.effects)))
+        added = db.execute(
+            "INSERT INTO asset_entities(asset_id,entity_id) "
+            "SELECT asset_id,? FROM character_batch_items WHERE batch_id=? AND was_assigned=0 "
+            "ORDER BY position", (current.character_id, batch_id))
+        if added.rowcount != changed or not _character_batch(db, batch_id, identity)["eligible"]:
+            raise CharacterBatchConflict("Character assignments or resulting revisions incomplete")
+        return {"changed": True, "batch_id": batch_id, "target_count": count, "changed_count": changed}
+
+
+def _history_text(field: str, cap: int) -> str:
+    # Bound even damaged local history before transferring text out of SQLite.
+    return (f"CASE WHEN typeof({field})='text' AND length({field}) BETWEEN 1 AND {cap} "
+            f"AND instr({field},char(0))=0 THEN {field} END")
+
+
+_HEADERS = (f"SELECT {_history_text('batch_id', 36)} AS batch_id,"
+            f"{_history_text('character_id', 256)} AS character_id,"
+            f"{_history_text('character_name', 256)} AS character_name,"
+            f"{_history_text('recorded_at', 64)} AS recorded_at,"
+            "target_count,changed_count,undone FROM character_batches ")
+
+
+def _header(row) -> dict:
+    if row is None:
+        raise ValueError("Unknown Character batch")
+    if (None in tuple(row) or any(type(row[k]) is not int for k in ("target_count", "changed_count", "undone"))
+            or not 1 <= row["changed_count"] <= row["target_count"] <= MAX_BATCH_TARGETS
+            or row["undone"] not in (0, 1)):
+        raise ValueError("Character history is incomplete or oversized")
+    _batch_id(row["batch_id"])
+    return dict(row)
+
+
+def list_character_batches(database: Path, *, limit: int = 50) -> list[dict]:
+    """Newest groups first, independent of gallery filters and selection."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("History limit must be an integer from 1 to 100")
+    with _transaction(database) as db:
+        return [_header(row) for row in db.execute(
+            _HEADERS + "ORDER BY recorded_at DESC,rowid DESC LIMIT ?", (limit,))]
+
+
+def _character_batch(db, batch_id, identity):
+    header = _header(db.execute(_HEADERS + "WHERE batch_id=?", (batch_id,)).fetchone())
+    candidate = db.execute(
+        "SELECT 1 FROM entities WHERE entity_id=? AND entity_type='Character' AND name=?",
+        (header["character_id"], header["character_name"])).fetchone()
+    rows = db.execute(
+        f"SELECT i.batch_id,{_history_text('i.asset_id', 256)} AS asset_id,i.position,"
+        f"{_history_text('i.captured_path', 1024)} AS captured_path,i.was_assigned,"
+        "i.before_revision,i.expected_revision,a.revision AS current_revision,"
+        "(a.current_path=i.captured_path AND a.revision=i.expected_revision "
+        "AND ae.entity_id IS NOT NULL) AS eligible "
+        "FROM character_batch_items i LEFT JOIN assets a ON a.asset_id=i.asset_id "
+        "LEFT JOIN asset_entities ae ON ae.asset_id=i.asset_id AND ae.entity_id=? "
+        "WHERE i.batch_id=? ORDER BY i.position LIMIT ?",
+        (header["character_id"], batch_id, MAX_BATCH_TARGETS + 1))
+    members = []
+    for index, row in enumerate(rows):
+        if (any(type(row[k]) is not int for k in ("position", "was_assigned", "before_revision", "expected_revision"))
+                or row["position"] != index or not row["asset_id"] or not row["captured_path"]
+                or row["was_assigned"] not in (0, 1) or row["before_revision"] < 0
+                or row["expected_revision"] != row["before_revision"] + 1 - row["was_assigned"]):
+            raise ValueError("Invalid Character history member")
+        members.append({**dict(row), "eligible": bool(row["eligible"] and candidate)})
+    if (len(members) != header["target_count"]
+            or len({m["asset_id"] for m in members}) != len(members)
+            or sum(not m["was_assigned"] for m in members) != header["changed_count"]):
+        raise ValueError("Character group journal is incomplete")
+    eligible = not header["undone"] and all(m["eligible"] for m in members)
+    return {**header, "members": members, "eligible": eligible,
+            "library_id": library_identity(db), "file_identity": identity}
+
+
+def get_character_batch(database: Path, batch_id: str) -> dict:
+    """Inspect the entire captured group, including originally unchanged members."""
+    with _batch_transaction(database) as (db, identity):
+        return _character_batch(db, _batch_id(batch_id), identity)
+
+
+def undo_character_batch(database: Path, batch_id: str, expected: dict) -> dict:
+    """Undo the exact displayed group once, preserving every preexisting link."""
+    with _batch_transaction(database, write=True) as (db, identity):
+        batch = _character_batch(db, _batch_id(batch_id), identity)
+        if not batch["eligible"] or type(expected) is not dict or batch != expected:
+            raise CharacterBatchConflict("Undo refused. Group already undone or inspected state changed.")
+        removed = db.execute(
+            "DELETE FROM asset_entities WHERE entity_id=? AND asset_id IN "
+            "(SELECT asset_id FROM character_batch_items WHERE batch_id=? AND was_assigned=0)",
+            (batch["character_id"], batch_id))
+        marked = db.execute("UPDATE character_batches SET undone=1 WHERE batch_id=? AND undone=0",
+                            (batch_id,))
+        # Check the trigger-driven revision advance on each deletion. No-op
+        # members must still have the original link and identical revision.
+        verified = db.execute(
+            "SELECT COUNT(*) FROM character_batch_items i JOIN assets a ON a.asset_id=i.asset_id "
+            "LEFT JOIN asset_entities ae ON ae.asset_id=i.asset_id AND ae.entity_id=? "
+            "WHERE i.batch_id=? AND a.revision=i.expected_revision+(1-i.was_assigned) "
+            "AND (ae.entity_id IS NOT NULL)=i.was_assigned", (batch["character_id"], batch_id)).fetchone()[0]
+        if (removed.rowcount != batch["changed_count"] or marked.rowcount != 1
+                or verified != batch["target_count"]):
+            raise CharacterBatchConflict("Character undo or resulting revisions incomplete")
+        return {"changed": True, "batch_id": batch_id, "target_count": batch["target_count"],
+                "changed_count": batch["changed_count"]}

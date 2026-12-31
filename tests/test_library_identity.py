@@ -92,7 +92,7 @@ class LibraryIdentityTests(unittest.TestCase):
             old_rows = {table: db.execute(f'SELECT * FROM {table}').fetchall()
                         for table in ('assets', 'sources')}
         result = catalog.initialize(self.path, create=False)
-        self.assertEqual((result['previous_version'], result['schema_version']), (6, 7))
+        self.assertEqual((result['previous_version'], result['schema_version']), (6, 8))
         self.assertEqual(self.dump(Path(result['backup_path'])), original)
         self.assertEqual(historical.read_bytes(), b'prior recovery point')
         with catalog.connect(self.path) as db:
@@ -182,15 +182,20 @@ class LibraryIdentityTests(unittest.TestCase):
         _, size, length = recovery.HEADER.unpack(header)
         raw = package.read_bytes()[recovery.HEADER.size:recovery.HEADER.size+size]
         old = recovery._manifest(raw, length)
-        for version, schema in ((1, 7), (2, 6), (3, 7), (True, 6), (1, True)):
+        for version, schema in ((1, 7), (1, 8), (2, 6), (3, 6), (True, 6), (1, True)):
             candidate = dict(old, package_version=version, catalog_schema=schema)
             with self.subTest(version=version, schema=schema), self.assertRaises(ValueError):
                 recovery._manifest(recovery._canonical_json(candidate), length)
-        modern = dict(old, package_version=2, catalog_schema=7, library_id=str(uuid.uuid4()))
-        self.assertEqual(recovery._manifest(recovery._canonical_json(modern), length), modern)
-        for invalid in (None, str(uuid.UUID(int=0)), modern['library_id'].upper(), 'x'*36):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                recovery._manifest(recovery._canonical_json(dict(modern, library_id=invalid)), length)
+        for version, schema in ((2, 7), (3, 8)):
+            modern = dict(old, package_version=version, catalog_schema=schema,
+                          library_id='12345678-abcd-4234-8234-123456789abc')
+            self.assertEqual(recovery._manifest(recovery._canonical_json(modern), length), modern)
+            mismatched = dict(modern, catalog_schema=8 if schema == 7 else 7)
+            with self.assertRaisesRegex(ValueError, 'version pair'):
+                recovery._manifest(recovery._canonical_json(mismatched), length)
+            for invalid in (None, str(uuid.UUID(int=0)), modern['library_id'].upper(), 'x'*36):
+                with self.subTest(version=version, invalid=invalid), self.assertRaises(ValueError):
+                    recovery._manifest(recovery._canonical_json(dict(modern, library_id=invalid)), length)
 
     def test_legacy_inspection_is_unchanged_and_each_restore_assigns_distinct_identity(self):
         self.require_native()
@@ -208,7 +213,7 @@ class LibraryIdentityTests(unittest.TestCase):
             self.assertEqual(result['restored']['identity_status'], 'assigned_legacy')
             self.assertEqual(result['restored']['library_id'], identities[-1])
             self.assertEqual(result['restored']['state'], 'restore_pending')
-            self.assertEqual(recovery._logical_fingerprint(target, exclude_identity=True), before_fingerprint)
+            self.assertEqual(recovery._logical_fingerprint(target, source_schema=6), before_fingerprint)
             with catalog.connect(target) as db:
                 source = db.execute('SELECT enabled,health,health_detail FROM sources').fetchone()
                 self.assertEqual(tuple(source), (0, 'paused', catalog.restored_root_review_detail('source', '/generated/media')))
@@ -223,7 +228,7 @@ class LibraryIdentityTests(unittest.TestCase):
         catalog.initialize(self.path)
         package = self.root / 'modern.dmbackup'
         result = recovery.backup_metadata(self.path, package, cache_roots=())
-        self.assertEqual((result['manifest']['package_version'], result['manifest']['catalog_schema']), (2, 7))
+        self.assertEqual((result['manifest']['package_version'], result['manifest']['catalog_schema']), (3, 8))
         expected = self.identity()
         self.assertEqual(result['manifest']['library_id'], expected)
         restored = self.root / 'modern-restored.sqlite3'

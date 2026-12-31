@@ -353,7 +353,7 @@ class AdversarialAdmissionTests(unittest.TestCase):
             pipe.send("release")
             self.exited(process)
         with admission_session(missing, _registry_path=self.registry):
-            self.assertEqual(catalog.initialize(missing)["schema_version"], 7)
+            self.assertEqual(catalog.initialize(missing)["schema_version"], 8)
         self.assertEqual(snapshot(self.path), before)
         with closing(sqlite3.connect(independent)) as db:
             self.assertEqual(db.execute("SELECT value FROM fictional_work").fetchall(),
@@ -375,7 +375,7 @@ class AdversarialAdmissionTests(unittest.TestCase):
         self.assertTrue(missing.is_file())
         retained_identity = (missing.stat().st_dev, missing.stat().st_ino)
         with admission_session(missing, _registry_path=self.registry):
-            self.assertEqual(catalog.initialize(missing)["schema_version"], 7)
+            self.assertEqual(catalog.initialize(missing)["schema_version"], 8)
         self.assertEqual((missing.stat().st_dev, missing.stat().st_ino), retained_identity)
         self.assertEqual(snapshot(self.path), before)
 
@@ -445,7 +445,7 @@ class AdversarialAdmissionTests(unittest.TestCase):
                 self.assertEqual(self.receive(pipe)["event"], "done")
                 self.exited(process)
                 with closing(sqlite3.connect(legacy)) as db:
-                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
                     self.assertEqual(db.execute("SELECT asset_id,current_path FROM assets").fetchall(),
                                      [("fictional-asset", "/fictional.png")])
 
@@ -501,7 +501,7 @@ class AdversarialAdmissionTests(unittest.TestCase):
                     self.exited(process)
                     with closing(sqlite3.connect(source)) as original, \
                             closing(sqlite3.connect(destination)) as restored:
-                        self.assertEqual(restored.execute("PRAGMA user_version").fetchone(), (7,))
+                        self.assertEqual(restored.execute("PRAGMA user_version").fetchone(), (8,))
                         self.assertEqual(catalog.catalog_state(restored), "restore_pending")
                         for table in ("assets", "provenance", "tags", "collections",
                                       "collection_members", "library_identity"):

@@ -12,7 +12,7 @@ import uuid
 
 from .media import sniff
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 RESTORE_PENDING_APPLICATION_ID = 0x444D5250  # DMRP; restore state only, never a library ID.
 RESTORED_ROOT_REVIEW_PREFIX = "artarchivist:restored-root-review:v1:"
 
@@ -430,7 +430,35 @@ WHEN EXISTS(SELECT 1 FROM library_identity)
 BEGIN SELECT RAISE(ABORT,'Library identity is immutable'); END;
 PRAGMA user_version = 7;
 """
-SCHEMA = SCHEMA_V6 + LIBRARY_IDENTITY_SCHEMA
+SCHEMA_V7 = SCHEMA_V6 + LIBRARY_IDENTITY_SCHEMA
+
+# Keep historical character identity/name even if the entity is later removed.
+# No-op targets belong to the same revision-checked undo boundary as additions.
+BULK_CHARACTER_SCHEMA = """
+CREATE TABLE character_batches (
+    batch_id TEXT NOT NULL PRIMARY KEY CHECK(typeof(batch_id)='text' AND batch_id<>''),
+    character_id TEXT NOT NULL CHECK(typeof(character_id)='text' AND character_id<>''),
+    character_name TEXT NOT NULL CHECK(typeof(character_name)='text' AND character_name<>''),
+    target_count INTEGER NOT NULL CHECK(typeof(target_count)='integer' AND target_count BETWEEN 1 AND 256),
+    changed_count INTEGER NOT NULL CHECK(typeof(changed_count)='integer' AND changed_count BETWEEN 1 AND target_count),
+    undone INTEGER NOT NULL DEFAULT 0 CHECK(typeof(undone)='integer' AND undone IN (0,1)),
+    recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE character_batch_items (
+    batch_id TEXT NOT NULL REFERENCES character_batches(batch_id) ON DELETE RESTRICT,
+    asset_id TEXT NOT NULL REFERENCES assets(asset_id) ON DELETE RESTRICT,
+    position INTEGER NOT NULL CHECK(typeof(position)='integer' AND position BETWEEN 0 AND 255),
+    captured_path TEXT NOT NULL CHECK(typeof(captured_path)='text' AND captured_path<>''),
+    was_assigned INTEGER NOT NULL CHECK(typeof(was_assigned)='integer' AND was_assigned IN (0,1)),
+    before_revision INTEGER NOT NULL CHECK(typeof(before_revision)='integer' AND before_revision>=0),
+    expected_revision INTEGER NOT NULL CHECK(typeof(expected_revision)='integer'
+        AND expected_revision=before_revision+(1-was_assigned)),
+    PRIMARY KEY(batch_id,asset_id),
+    UNIQUE(batch_id,position)
+);
+PRAGMA user_version = 8;
+"""
+SCHEMA = SCHEMA_V7 + BULK_CHARACTER_SCHEMA
 
 
 def validate_library_id(value) -> str:
@@ -595,9 +623,13 @@ def _table_signature(db, table: str) -> tuple:
             lookups[index[1]] = (index[2], index[4], fields)
         if not index[2]:
             continue
-        sql = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
-                         (index[1],)).fetchone()[0]
-        tokens = _sql_key(sql)
+        declaration = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                                 (index[1],)).fetchone()
+        # WITHOUT ROWID primary keys have no index entry in sqlite_master.
+        # History tie-breakers and recovery fingerprints require rowid tables.
+        if declaration is None:
+            raise ValueError(f"Catalog requires an ordinary rowid table: {table}")
+        tokens = _sql_key(declaration[0])
         predicate = tokens[tokens.index("where") + 1:] if "where" in tokens else ()
         unique.add((fields, predicate))
     table_sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
@@ -614,7 +646,8 @@ def _reference_signatures(version: int) -> tuple[dict, dict]:
                                + (COLLECTIONS_SCHEMA if version >= 4 else "")
                                + (CURATION_SCHEMA if version >= 5 else "")
                                + (BULK_CURATION_SCHEMA if version >= 6 else "")
-                               + (LIBRARY_IDENTITY_SCHEMA if version >= 7 else ""))
+                               + (LIBRARY_IDENTITY_SCHEMA if version >= 7 else "")
+                               + (BULK_CHARACTER_SCHEMA if version >= 8 else ""))
         tables = [row[0] for row in reference.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")]
         return ({table: _table_signature(reference, table) for table in tables},
@@ -668,6 +701,21 @@ def _verify_integrity(db) -> None:
     if db.execute("SELECT 1 FROM provenance LEFT JOIN assets USING(asset_id) "
                   "WHERE assets.asset_id IS NULL LIMIT 1").fetchone():
         raise ValueError("Catalog contains orphaned provenance")
+    # The header and individual rows can each satisfy their CHECK constraints
+    # while the group as a whole is incomplete. Undo adds one revision only
+    # to originally changed assets. Further edits remain valid history.
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 8:
+        if db.execute("""
+            SELECT 1 FROM character_batches b
+            LEFT JOIN character_batch_items i USING(batch_id)
+            LEFT JOIN assets a USING(asset_id)
+            GROUP BY b.batch_id
+            HAVING count(i.asset_id)<>b.target_count OR max(i.position)<>b.target_count-1
+                OR sum(1-i.was_assigned)<>b.changed_count
+                OR min(a.revision-i.expected_revision-b.undone*(1-i.was_assigned))<0
+            LIMIT 1
+        """).fetchone():
+            raise ValueError("Character journal is incomplete or inconsistent")
 
 
 def _verified_backup(path: Path, version: int) -> Path:
@@ -739,8 +787,12 @@ def _migrate_six_to_seven(db) -> None:
     db.execute("INSERT INTO library_identity(singleton,library_id) VALUES(1,?)", (str(uuid.uuid4()),))
 
 
+def _migrate_seven_to_eight(db) -> None:
+    _execute_schema(db, BULK_CHARACTER_SCHEMA)
+
+
 def initialize(path: Path, *, create: bool = True) -> dict:
-    """Create v7 or atomically upgrade; create=False never creates a catalog.
+    """Create v8 or atomically upgrade; create=False never creates a catalog.
 
     Call before application workers/model connections open. BEGIN IMMEDIATE
     reserves the only writer while a separate read-only connection backs up the
@@ -765,7 +817,7 @@ def initialize(path: Path, *, create: bool = True) -> dict:
                 raise ValueError("Refusing to initialize an unversioned or unknown catalog")
             _execute_schema(db, SCHEMA)
             db.execute("INSERT INTO library_identity(singleton,library_id) VALUES(1,?)", (str(uuid.uuid4()),))
-        elif version in (1, 2, 3, 4, 5, 6, 7):
+        elif 1 <= version <= SCHEMA_VERSION:
             _validate_catalog_schema(db, version)
             if version != SCHEMA_VERSION:
                 upgrading = True
@@ -780,13 +832,22 @@ def initialize(path: Path, *, create: bool = True) -> dict:
                     _migrate_four_to_five(db)
                 if version <= 5:
                     _migrate_five_to_six(db)
-                _migrate_six_to_seven(db)
+                if version <= 6:
+                    _migrate_six_to_seven(db)
+                original_identity = library_identity(db)
+                _migrate_seven_to_eight(db)
+                if (library_identity(db) != original_identity
+                        or db.execute("SELECT 1 FROM character_batches LIMIT 1").fetchone()
+                        or db.execute("SELECT 1 FROM character_batch_items LIMIT 1").fetchone()):
+                    raise ValueError("Character journal upgrade changed existing identity or history")
             else:
                 db.rollback()
                 return {"schema_version": SCHEMA_VERSION, "previous_version": version,
                         "created": False, "migrated": False, "backup_path": None}
         else:
             raise ValueError("Refusing to initialize an unknown or newer database")
+        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            raise ValueError("Catalog initialization did not set the supported schema version")
         _validate_catalog_schema(db, SCHEMA_VERSION)
         _verify_integrity(db)
         db.commit()

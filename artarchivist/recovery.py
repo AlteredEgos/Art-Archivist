@@ -1,4 +1,4 @@
-"""Explicit schema-7 metadata backup, inspection and isolated restore.
+"""Explicit metadata backup, inspection and isolated restore.
 
 The first production storage adapter is Linux/local/private only. Unsupported
 platforms refuse instead of substituting an unsafe rename/copy publication.
@@ -25,10 +25,11 @@ from .catalog import (SCHEMA_VERSION, RESTORE_PENDING_APPLICATION_ID,
                       _validate_catalog_schema, _verify_integrity,
                       catalog_state, connect, restored_root_review_detail,
                       library_identity, validate_library_id, _migrate_six_to_seven,
-                      require_current_catalog)
+                      _migrate_seven_to_eight, require_current_catalog)
 from .recovery_storage import (absent, create_stage, private_local_parent,
                                publish, regular_existing, leased_package)
 
+PACKAGE_VERSION = 3
 MAGIC = b"DMETA1\0\0"
 HEADER = struct.Struct(">8sIQ")
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -74,13 +75,13 @@ def _manifest(raw: bytes, length: int) -> dict:
     pair = (value.get("package_version"), value.get("catalog_schema"))
     if pair == (1, 6):
         keys = _LEGACY_MANIFEST_KEYS
-    elif pair == (2, 7):
+    elif pair in ((2, 7), (3, 8)):
         keys = _MANIFEST_KEYS
     else:
         raise RecoveryError("Recovery manifest is not canonical or has unsupported fields: package/schema version pair")
     if set(value) != keys:
         raise RecoveryError("Recovery manifest has unsupported fields")
-    if pair == (2, 7):
+    if "library_id" in keys:
         validate_library_id(value["library_id"])
     if (value["kind"] != "metadata-only" or type(value["package_version"]) is not int
             or type(value["catalog_schema"]) is not int
@@ -102,15 +103,16 @@ def _manifest(raw: bytes, length: int) -> dict:
 def _verify_snapshot(path: Path, expected_schema: int = SCHEMA_VERSION) -> dict:
     db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=.1)
     try:
-        if expected_schema not in (6, 7) or db.execute("PRAGMA user_version").fetchone()[0] != expected_schema:
+        if (expected_schema not in (6, 7, 8)
+                or db.execute("PRAGMA user_version").fetchone()[0] != expected_schema):
             raise RecoveryError("Unsupported recovery catalog schema")
         state = catalog_state(db)
         _validate_catalog_schema(db, expected_schema)
         _verify_integrity(db)
         roots = _source_roots(db)
         return {"state": state, "schema_version": expected_schema,
-                "library_id": library_identity(db) if expected_schema == 7 else None,
-                "identity_status": "stored" if expected_schema == 7 else "legacy_absent",
+                "library_id": library_identity(db) if expected_schema >= 7 else None,
+                "identity_status": "stored" if expected_schema >= 7 else "legacy_absent",
                 "assets": db.execute("SELECT COUNT(*) FROM assets").fetchone()[0],
                 "sources": len(roots),
                 "standalone_assets": db.execute("SELECT COUNT(*) FROM assets WHERE source_id IS NULL").fetchone()[0]}
@@ -221,15 +223,19 @@ def _hash_file(path: Path, limit: int = MAX_SNAPSHOT_BYTES) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
-def _logical_fingerprint(path: Path, *, exclude_identity: bool = False) -> str:
-    """Hash rows except source holds and, only for legacy upgrade, new identity."""
+def _logical_fingerprint(path: Path, *, source_schema: int = SCHEMA_VERSION) -> str:
+    """Hash retained rows except source holds and verified legacy additions."""
     digest = hashlib.sha256()
     db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=.1)
     try:
         tables = [row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
         for table in tables:
-            if exclude_identity and table == "library_identity":
+            if source_schema == 6 and table == "library_identity":
+                continue
+            if source_schema < 8 and table in ("character_batches", "character_batch_items"):
+                if db.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
+                    raise RecoveryError("Legacy upgrade populated the character journal")
                 continue
             columns = [row[1] for row in db.execute(f'PRAGMA table_info("{table}")')]
             if table == "sources":
@@ -237,7 +243,7 @@ def _logical_fingerprint(path: Path, *, exclude_identity: bool = False) -> str:
                            ("enabled", "health", "health_detail")]
             digest.update(table.encode("utf-8") + b"\0")
             select = ",".join(f'"{column}"' for column in columns)
-            for row in db.execute(f'SELECT {select} FROM "{table}" ORDER BY rowid'):
+            for row in db.execute(f'SELECT rowid,{select} FROM "{table}" ORDER BY rowid'):
                 encoded = repr(tuple(row)).encode("utf-8")
                 digest.update(len(encoded).to_bytes(8, "big") + encoded)
         return digest.hexdigest()
@@ -295,7 +301,7 @@ def _read_package(package: Path, snapshot: Path, cancel) -> tuple[dict, dict]:
             if digest.hexdigest() != manifest["snapshot_sha256"]:
                 raise RecoveryError("Recovery snapshot digest differs from manifest")
             details = _verify_snapshot(snapshot, manifest["catalog_schema"])
-            if manifest["package_version"] == 2 and manifest["library_id"] != details["library_id"]:
+            if "library_id" in manifest and manifest["library_id"] != details["library_id"]:
                 raise RecoveryError("Recovery manifest library identity differs from snapshot")
             return manifest, details
 
@@ -376,7 +382,7 @@ def _backup_worker(database: Path, package: Path, snapshot: Path, stage: Path,
             finally:
                 snapshot_db.close()
             length, digest = _hash_file(snapshot)
-            manifest = {"kind": "metadata-only", "package_version": 2,
+            manifest = {"kind": "metadata-only", "package_version": PACKAGE_VERSION,
                         "catalog_schema": SCHEMA_VERSION, "library_id": details["library_id"],
                         "snapshot_bytes": length,
                         "snapshot_sha256": digest,
@@ -444,6 +450,8 @@ def _restore_worker(package: Path, catalog: Path, stage: Path,
                 db.execute("BEGIN IMMEDIATE")
                 if manifest["catalog_schema"] == 6:
                     _migrate_six_to_seven(db)
+                if manifest["catalog_schema"] < 8:
+                    _migrate_seven_to_eight(db)
                 for source_id, root_path in _source_roots(db):
                     db.execute("UPDATE sources SET enabled=0,health='paused',health_detail=? WHERE source_id=?",
                                (restored_root_review_detail(source_id, root_path), source_id))
@@ -458,12 +466,12 @@ def _restore_worker(package: Path, catalog: Path, stage: Path,
             if any(stage.with_name(stage.name + suffix).exists() for suffix in ("-wal", "-shm", "-journal")):
                 raise RecoveryError("Restored catalog has an unclosed SQLite sidecar")
             after = _verify_snapshot(stage)
-            after_fingerprint = _logical_fingerprint(stage, exclude_identity=manifest["catalog_schema"] == 6)
+            after_fingerprint = _logical_fingerprint(stage, source_schema=manifest["catalog_schema"])
             if (after["state"] != "restore_pending" or before["assets"] != after["assets"]
                     or before["sources"] != after["sources"]
                     or before["standalone_assets"] != after["standalone_assets"]
                     or before_fingerprint != after_fingerprint
-                    or (manifest["catalog_schema"] == 7 and before["library_id"] != after["library_id"])):
+                    or (manifest["catalog_schema"] >= 7 and before["library_id"] != after["library_id"])):
                 raise RecoveryError("Restored catalog verification differs from package")
             if manifest["catalog_schema"] == 6:
                 after["identity_status"] = "assigned_legacy"

@@ -12,11 +12,11 @@ from enum import Enum
 import json
 import sqlite3
 import unicodedata
-from typing import Any
+from typing import Any, Callable
 
 from .curation import MAX_BATCH_TARGETS, CapturedTarget, FavoriteFilter, RatingFilter, RatingMode
 from .metadata import ENTITY_TYPES
-from .catalog import require_current_catalog, is_restored_root_review_detail
+from .catalog import library_identity, require_current_catalog, is_restored_root_review_detail
 
 
 PAGE_SIZE = 256
@@ -196,6 +196,13 @@ class CharacterAssignmentPreview:
     character_id: str
     character_name: str
     effects: tuple[CharacterAssignmentEffect, ...]
+    query: GalleryQuery
+    library_id: str
+    file_identity: tuple[int, int]
+
+    @property
+    def changed_count(self) -> int:
+        return sum(not effect.already_assigned for effect in self.effects)
 
 
 @dataclass(frozen=True)
@@ -570,6 +577,35 @@ def preview_character_assignment(
 ) -> CharacterAssignmentPreview:
     """Describe all captured targets in order, or refuse the entire read."""
     compiled = _current_view(db, context, query, token, reader_incarnation, generation)
+    return _character_plan(db, compiled, targets, character_id, query, context.file_identity, context.check)
+
+
+def recheck_character_assignment(
+    db: sqlite3.Connection, plan: CharacterAssignmentPreview, file_identity: tuple[int, int],
+) -> CharacterAssignmentPreview:
+    """Rebuild only the fixed targets under the caller's write reservation."""
+    if (type(plan) is not CharacterAssignmentPreview or type(plan.query) is not GalleryQuery
+            or type(plan.effects) is not tuple or not 1 <= len(plan.effects) <= MAX_BATCH_TARGETS
+            or type(plan.file_identity) is not tuple or plan.file_identity != file_identity
+            or any(type(value) is not int for value in plan.file_identity)):
+        raise ValueError("Apply requires a preview from this catalog")
+    for effect in plan.effects:
+        if (type(effect) is not CharacterAssignmentEffect or type(effect.already_assigned) is not bool
+                or type(effect.credits) is not tuple or any(type(c) is not tuple for c in effect.credits)):
+            raise ValueError("Invalid Character preview effect")
+    targets = tuple(effect.target for effect in plan.effects)
+    current = _character_plan(db, compile_query(plan.query), targets, plan.character_id,
+                              plan.query, file_identity, lambda: None)
+    if current != plan:
+        raise StaleTarget("Character assignment preview no longer matches")
+    return current
+
+
+def _character_plan(
+    db: sqlite3.Connection, compiled: CompiledQuery, targets: tuple[CapturedTarget, ...],
+    character_id: str, query: GalleryQuery, file_identity: tuple[int, int], check: Callable[[], None],
+) -> CharacterAssignmentPreview:
+    """Shared exact read for the gallery snapshot and the reserved Apply transaction."""
     if type(targets) is not tuple or not 1 <= len(targets) <= MAX_BATCH_TARGETS:
         raise ValueError(f"Capture between 1 and {MAX_BATCH_TARGETS} targets as a tuple")
     for target in targets:
@@ -592,7 +628,7 @@ def preview_character_assignment(
         raise ValueError("Character name is unavailable or oversized")
     character_name = candidate[0]
     text_bytes = len(character_id.encode()) + len(character_name.encode())
-    context.check()
+    check()
 
     # Reuse the exact gallery predicates and row targetability checks. Never
     # recapture from the current page, selection indices or a path.
@@ -601,7 +637,7 @@ def preview_character_assignment(
     sql = _page_sql(compiled, extra=where + f"assets.asset_id IN ({placeholders}) LIMIT ?")
     paths: dict[str, str] = {}
     for row in db.execute(sql, (*compiled.params, *revisions, len(targets) + 1)):
-        context.check()
+        check()
         asset_id, path = row["asset_id"], row["current_path"]
         if row["overflow"] or type(path) is not str or not path:
             raise ValueError("Captured gallery row is incomplete or oversized")
@@ -625,7 +661,7 @@ def preview_character_assignment(
         (*revisions, MAX_PREVIEW_CREDITS + 1),
     )
     for count, (asset_id, entity_id, kind, name) in enumerate(rows, 1):
-        context.check()
+        check()
         if count > MAX_PREVIEW_CREDITS or len(credits[asset_id]) >= DETAIL_LIST_SIZE:
             raise ValueError("Too many existing credits for a complete character preview")
         credit = (entity_id, kind, name)
@@ -643,8 +679,9 @@ def preview_character_assignment(
         effects.append(CharacterAssignmentEffect(
             target, paths[target.asset_id], tuple(current), any(item[0] == character_id for item in current),
         ))
-    context.check()
-    return CharacterAssignmentPreview(character_id, character_name, tuple(effects))
+    check()
+    return CharacterAssignmentPreview(character_id, character_name, tuple(effects), query,
+                                      library_identity(db), file_identity)
 
 
 def normalize_lookup_text(value: str) -> str:

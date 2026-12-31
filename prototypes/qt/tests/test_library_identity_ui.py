@@ -65,17 +65,23 @@ class LibraryIdentityUiTests(unittest.TestCase):
         self.assertIn('absent in legacy package', text)
         self.assertIn('Each restore assigns a fresh UUID', text)
         assigned = {'manifest': legacy['manifest'], 'catalog': str(self.root/'restored.sqlite3'),
-                    'restored': {'schema_version': 7, 'library_id': self.library_id, 'identity_status': 'assigned_legacy'}}
+                    'restored': {'schema_version': 8, 'library_id': self.library_id, 'identity_status': 'assigned_legacy'}}
         text = RecoveryDialog._format_result('restore', assigned)
         self.assertIn(self.library_id, text)
         self.assertIn('legacy package had no identity to preserve', text)
-        modern = {'manifest': {'package_version': 2, 'catalog_schema': 7},
-                  'catalog': str(self.root/'modern.sqlite3'),
-                  'restored': {'schema_version': 7, 'library_id': self.library_id, 'identity_status': 'stored'}}
-        text = RecoveryDialog._format_result('restore', modern)
-        self.assertIn(self.library_id, text)
-        self.assertIn('Stored library UUID preserved exactly', text)
-        self.assertIn('browse-only', text)
+        self.assertIn('Destination schema: 8', text)
+        for package, schema in ((2, 7), (3, 8)):
+            with self.subTest(package=package):
+                modern = {'manifest': {'package_version': package, 'catalog_schema': schema},
+                          'catalog': str(self.root/'modern.sqlite3'),
+                          'restored': {'schema_version': 8, 'library_id': self.library_id, 'identity_status': 'stored'}}
+                text = RecoveryDialog._format_result('restore', modern)
+                self.assertIn(f'Package version: {package}', text)
+                self.assertIn(f'Catalog schema: {schema}', text)
+                self.assertIn('Destination schema: 8', text)
+                self.assertIn(self.library_id, text)
+                self.assertIn('Stored library UUID preserved exactly', text)
+                self.assertIn('browse-only', text)
 
     def test_restore_confirmation_discloses_legacy_assignment_and_defaults_to_no(self):
         dialog = self.dialog()

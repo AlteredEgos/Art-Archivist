@@ -47,9 +47,9 @@ class SchemaCompatibilityTests(unittest.TestCase):
 
     def test_closed_reader_allowlist_rejects_unknown_boolean_and_float_versions(self):
         for module in (profile, exit_series):
-            for version in (4, 5, 6, 7):
+            for version in (4, 5, 6, 7, 8):
                 module.validate_pair(self.schema(self.pair(module), version))
-            for version in (True, False, 4.0, 5.0, 6.0, 7.0, 0, 1, 3, 8, '4', None):
+            for version in (True, False, 4.0, 5.0, 6.0, 7.0, 8.0, 0, 1, 3, 9, '4', None):
                 with self.subTest(module=module.__name__, version=version), self.assertRaises(ValueError):
                     module.validate_pair(self.schema(self.pair(module), version))
 
@@ -103,7 +103,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
 
     def test_current_trial_producers_reject_old_schema_from_measurement_adapter(self):
         for module, adapter in ((profile, profile.profile), (exit_series, exit_series.probe)):
-            for version in (4, 5):
+            for version in (4, 5, 6, 7):
                 trial = self.schema(self.pair(module), version)['samples'][0]['trial']
                 measured = {key: trial[key] for key in ('soak', 'phases')}
                 with self.subTest(version=version), patch.object(adapter, 'run_trial', return_value=measured), self.assertRaises(ValueError):
@@ -119,7 +119,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
 
     def check_current_pair_producers(self):
         for module in (profile, exit_series):
-            for version in (4, 5):
+            for version in (4, 5, 6, 7):
                 trial = self.schema(self.pair(module), version)['samples'][0]['trial']
                 with patch.object(module, '_run_child', return_value=(trial, None, True)):
                     if module is profile: result = module.run_pair(64, 16)
