@@ -2585,8 +2585,13 @@ class GalleryView(QListView):
             self.inspectRequested.emit()
             event.accept()
             return
-        if event.text() and event.text() in "123456":
-            self.reviewRequested.emit(REVIEW_STATES[int(event.text()) - 1])
+        # Use the typed digit so layouts that need Shift still work. A command
+        # chord can also have printable text and must never edit the catalog.
+        text = event.text()
+        allowed = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.KeypadModifier
+        if len(text) == 1 and text in "123456" and not (event.modifiers() & ~allowed):
+            if not event.isAutoRepeat():
+                self.reviewRequested.emit(REVIEW_STATES[int(text) - 1])
             event.accept()
             return
         super().keyPressEvent(event)
