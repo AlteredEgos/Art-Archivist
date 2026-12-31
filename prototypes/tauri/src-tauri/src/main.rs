@@ -197,7 +197,7 @@ fn validate_state(workflow_state: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-// This prototype admits schema 7 only with the same protected identity
+// This prototype admits schemas 7 and 8 only with the same protected identity
 // declarations emitted by Core. It does not migrate catalogs or mint IDs.
 const IDENTITY_TABLE_SQL: &str = "CREATE TABLE library_identity (
     singleton INTEGER NOT NULL PRIMARY KEY CHECK(singleton=1),
@@ -289,10 +289,10 @@ fn open_catalog(path: &Path) -> Result<Connection, String> {
     let version: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|error| error.to_string())?;
-    if ![2, 3, 4, 5, 6, 7].contains(&version) {
+    if ![2, 3, 4, 5, 6, 7, 8].contains(&version) {
         return Err(format!("unsupported catalog schema {version}"));
     }
-    if version == 7 {
+    if version >= 7 {
         validate_library_identity(&connection)?;
     }
     connection
@@ -574,7 +574,7 @@ mod tests {
                 UPDATE assets SET rating=4,favorite=1 WHERE asset_id='asset-0000';")
                 .expect("v5 curation fixture");
         }
-        if version == 7 {
+        if version >= 7 {
             connection.execute_batch(IDENTITY_TABLE_SQL).expect("identity table");
             for (_, sql) in IDENTITY_TRIGGERS {
                 connection.execute_batch(sql).expect("identity trigger");
@@ -586,8 +586,8 @@ mod tests {
     }
 
     #[test]
-    fn pages_filters_and_updates_v2_through_v7_catalogs() {
-        for version in [2, 3, 4, 5, 6, 7] {
+    fn pages_filters_and_updates_v2_through_v8_catalogs() {
+        for version in [2, 3, 4, 5, 6, 7, 8] {
             let (_directory, path) = fixture(version);
             assert_eq!(count_assets_at(&path, None).unwrap(), 1_001);
             let first = page_assets_at(&path, None, 0, 256).unwrap();
@@ -627,7 +627,7 @@ mod tests {
                 .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(foreign_keys, 1);
-            if version == 7 {
+            if version >= 7 {
                 assert_eq!(validate_library_identity(&connection).unwrap(),
                            "12345678-1234-4123-8123-123456789abc");
             }
@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_page_bounds_for_supported_versions() {
-        for version in [2, 3, 4, 5, 6, 7] {
+        for version in [2, 3, 4, 5, 6, 7, 8] {
             let (_directory, path) = fixture(version);
             assert!(page_assets_at(&path, None, -1, 10).is_err());
             assert!(page_assets_at(&path, None, 0, 1_001).is_err());
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn refuses_unknown_versions_without_catalog_mutation() {
-        for version in [0, 1, 8, 999] {
+        for version in [0, 1, 9, 999] {
             let (_directory, path) = fixture(version);
             let before = std::fs::read(&path).unwrap();
             assert!(count_assets_at(&path, None).is_err());
@@ -657,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_invalid_schema7_identity_without_catalog_mutation() {
+    fn refuses_invalid_schema7_and_8_identity_without_catalog_mutation() {
         for mutation in [
             "DROP TABLE library_identity",
             "DROP TRIGGER library_identity_no_delete; DELETE FROM library_identity;
@@ -682,15 +682,17 @@ mod tests {
              WHERE type='table' AND name='library_identity';
              PRAGMA writable_schema=OFF",
         ] {
-            let (_directory, path) = fixture(7);
-            let connection = Connection::open(&path).unwrap();
-            connection.execute_batch(mutation).unwrap();
-            drop(connection);
-            let before = std::fs::read(&path).unwrap();
-            assert!(count_assets_at(&path, None).is_err());
-            assert!(page_assets_at(&path, None, 0, 10).is_err());
-            assert!(update_asset_at(&path, "asset-0000", "reviewed").is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), before);
+            for version in [7, 8] {
+                let (_directory, path) = fixture(version);
+                let connection = Connection::open(&path).unwrap();
+                connection.execute_batch(mutation).unwrap();
+                drop(connection);
+                let before = std::fs::read(&path).unwrap();
+                assert!(count_assets_at(&path, None).is_err());
+                assert!(page_assets_at(&path, None, 0, 10).is_err());
+                assert!(update_asset_at(&path, "asset-0000", "reviewed").is_err());
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+            }
         }
     }
 

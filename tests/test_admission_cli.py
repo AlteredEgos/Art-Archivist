@@ -43,7 +43,7 @@ class AdmissionCliTests(unittest.TestCase):
         result = self.cli("init", destination)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["created"])
-        self.assertEqual(json.loads(result.stdout)["schema_version"], 7)
+        self.assertEqual(json.loads(result.stdout)["schema_version"], 8)
         result = self.cli("init", destination)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(json.loads(result.stdout)["created"])

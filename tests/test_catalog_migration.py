@@ -364,7 +364,7 @@ class MigrationTests(unittest.TestCase):
         canonical = 'CREATE INDEX collection_members_asset ON collection_members(asset_id);'
         equivalent = ('create index "collection_members_asset" on "collection_members" '
                       '("asset_id" collate BINARY asc);')
-        self.legacy(7, sql=catalog.SCHEMA.replace(canonical, equivalent) +
+        self.legacy(catalog.SCHEMA_VERSION, sql=catalog.SCHEMA.replace(canonical, equivalent) +
                     "INSERT INTO library_identity VALUES(1,'12345678-1234-4234-8234-123456789abc');" +
                     'CREATE INDEX fictional_extra_lookup ON collection_members(position);')
         original = snapshot(self.path)

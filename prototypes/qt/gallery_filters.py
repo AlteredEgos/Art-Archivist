@@ -22,6 +22,7 @@ from PySide6.QtCore import QObject, QThread, Signal
 
 from artarchivist.catalog import require_current_catalog
 from artarchivist.gallery_query import StaleTarget, ViewChanged
+from artarchivist.metadata import CharacterBatchConflict
 
 
 class RequestClass(str, Enum):
@@ -623,6 +624,9 @@ class CatalogGateway(QThread):
                     reply = self._reply(request, "view_changed", str(exc))
                 except StaleTarget as exc:
                     reply = self._reply(request, "stale_target", str(exc))
+                except CharacterBatchConflict as exc:
+                    # Raised inside the reserved transaction before commit.
+                    reply = self._reply(request, "refused", str(exc))
                 except (CatalogReplaced, CatalogUnavailable) as exc:
                     reply = self._reply(
                         request, "catalog_replaced" if isinstance(exc, CatalogReplaced)

@@ -183,7 +183,15 @@ class SnapshotOperations:
                                          _process_started=self._started)
         after = self._facts(leaf)
         manifest, details = report["manifest"], report["catalog"]
-        if before != after or manifest["kind"] != "metadata-only" or manifest["catalog_schema"] != 7 or manifest.get("library_id") != self.state.locator.binding.library_id or details["schema_version"] != 7 or details["library_id"] != self.state.locator.binding.library_id:
+        # Reconcile existing identity-bound packages after upgrading a library.
+        # Newly published backups must have captured the current journal schema.
+        pair = (manifest["package_version"], manifest["catalog_schema"])
+        current = (recovery.PACKAGE_VERSION, recovery.SCHEMA_VERSION)
+        library_id = self.state.locator.binding.library_id
+        if (before != after or manifest["kind"] != "metadata-only"
+                or (pair != current and not (expected is not None and pair == (2, 7)))
+                or details["schema_version"] != manifest["catalog_schema"]
+                or manifest.get("library_id") != library_id or details["library_id"] != library_id):
             raise ScheduleError("Managed package verification/binding changed")
         return after
 

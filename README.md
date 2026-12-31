@@ -26,8 +26,9 @@ independent favorites are explicit catalog overrides with composed gallery filte
 and revision-checked catalog undo. See the [ratings and favorites guide](docs/ratings-favorites-guide.md). Captured
 multi-selection bulk rating/favorite edits add an effects preview, atomic apply
 and durable whole-group undo; see the [bulk curation guide](docs/bulk-curation-guide.md).
-It is a one-shot scanner rather
-than an ongoing filesystem watcher. Optional embedding vectors remain outside
+[Bulk Character assignment](prototypes/qt/README.md#captured-bulk-curation)
+adds one existing Character to selected artworks with its own preview and
+revision-checked group undo. Source scans run on demand. Optional embedding vectors remain outside
 the asset catalog and never change original media or metadata. Python 3.11+
 is the baseline for the catalog; model dependencies are optional. See the
 [gallery launch and hands-on guide](prototypes/qt/README.md).
@@ -54,7 +55,7 @@ python -m unittest discover -s tests -v
 Use `python3` if that is your interpreter command. Commands emit JSON; expected
 failures emit a JSON error on stderr and exit with status 1.
 
-- `init` creates schema version 7 transactionally and upgrades supported v1–v6
+- `init` creates schema version 8 transactionally and upgrades supported v1–v7
   catalogs in one transaction. Upgrades verify a SQLite-consistent backup beside
   the catalog before changing schema/data; the JSON result includes its path.
   Missing existing libraries and unknown/newer schemas are refused when opening

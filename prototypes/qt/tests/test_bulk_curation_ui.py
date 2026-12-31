@@ -12,9 +12,11 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from artarchivist import catalog, curation as api, metadata
+from artarchivist.gallery_query import CharacterFilter
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow
 from prototypes.qt.tests.gallery_wait import (
+    close_window_and_wait,
     close_windows_and_cleanup,
     wait_for_asset_at,
     wait_for_generation_after,
@@ -78,7 +80,7 @@ class BulkCurationUITests(unittest.TestCase):
         )
         return self.window.bulk_curation_dialog
 
-    def open_character_preview(self, *ids):
+    def open_character_preview(self, *ids, unassigned=False):
         generation = self.window.model._generation
         character = metadata.create_entity(self.db, 'Character', 'Mira')['entity_id']
         artist = metadata.create_entity(self.db, 'Artist', 'Mira')['entity_id']
@@ -88,6 +90,13 @@ class BulkCurationUITests(unittest.TestCase):
         self.window.model.refresh()
         wait_for_generation_after(self.window, generation, expected_count=3,
                                   description='gallery with generated entity credits')
+        if unassigned:
+            generation = self.window.model._generation
+            box = self.window.character_filter_box
+            box.setCurrentIndex(box.findData(CharacterFilter.UNASSIGNED))
+            self.window.apply_filters_button.click()
+            wait_for_generation_after(self.window, generation, expected_count=2,
+                                      description='two unassigned artworks')
         self.select(*ids)
         self.window.character_preview_button.click()
         dialog = self.window.character_preview_dialog
@@ -124,7 +133,9 @@ class BulkCurationUITests(unittest.TestCase):
         self.assertIn("ID 'beta' · revision", effects)
         self.assertIn("Character · 'Mira'", effects)
         self.assertNotIn('gamma', effects)
+        self.assertTrue(dialog.apply_button.isEnabled())
         dialog.picker.clear_button.click()
+        self.assertFalse(dialog.apply_button.isEnabled())
         self.assertNotIn('Would add', dialog.effects.toPlainText())
         self.assertFalse(dialog.preview_button.isEnabled())
         dialog.close()
@@ -138,6 +149,9 @@ class BulkCurationUITests(unittest.TestCase):
         wait_for_gateway_condition(
             self.window, lambda: 'Would add to 0 · Already assigned to 1' in dialog.feedback.text(),
             description='unchanged character assignment preview')
+        self.assertFalse(dialog.apply_button.isEnabled())
+        dialog.apply()
+        self.assertEqual(metadata.list_character_batches(self.db), [])
         with catalog.connect(self.db) as db:
             db.execute("UPDATE assets SET workflow_state='reviewed' WHERE asset_id='beta'")
         dialog.preview_button.click()
@@ -176,6 +190,128 @@ class BulkCurationUITests(unittest.TestCase):
         dialog.close()
         self.app.processEvents()
         received(reply)
+
+    def ready_character_group(self):
+        dialog = self.open_character_preview('beta', 'alpha')
+        self.assertFalse(dialog.apply_button.isEnabled())
+        dialog.preview_button.click()
+        wait_for_gateway_condition(self.window, dialog.apply_button.isEnabled,
+                                   description='verified mixed character group')
+        return dialog
+
+    def character_history(self):
+        self.window.character_history_button.click()
+        history = self.window.character_history_dialog
+        wait_for_gateway_condition(self.window, lambda: history.groups.count() == 2,
+                                   description='one durable character group')
+        self.assertFalse(history.undo_button.isEnabled())
+        history.groups.setCurrentIndex(1)
+        wait_for_gateway_condition(self.window, lambda: bool(history.effects.toPlainText()),
+                                   description='captured history members')
+        return history
+
+    def test_character_group_explicit_apply_reopen_undo_and_preserve_other_credits(self):
+        dialog = self.ready_character_group()
+        character = dialog.picker.selected_id
+        with catalog.connect(self.db) as db:
+            before = set(map(tuple, db.execute("SELECT * FROM asset_entities")))
+        self.select('gamma')
+        generation = self.window.model._generation
+        QTest.keyClick(dialog.apply_button, Qt.Key.Key_Space)
+        dialog.apply()
+        wait_for_generation_after(self.window, generation, expected_count=3, description='character apply')
+        wait_for_gateway_condition(self.window, lambda: 'Added the Character to 1 of 2' in dialog.feedback.text(),
+                                   description='successful character receipt')
+        self.assertFalse(dialog.apply_button.isEnabled())
+        with catalog.connect(self.db) as db:
+            self.assertEqual(set(map(tuple, db.execute("SELECT * FROM asset_entities"))),
+                             before | {('alpha', character)})
+        close_window_and_wait(self.window, self.app)
+        self.windows.clear()
+        self.window = GalleryWindow(self.db)
+        self.windows.append(self.window)
+        wait_for_initial_generation(self.window, expected_count=3)
+        wait_for_startup_validation(self.window)
+        self.window.show()
+        self.assertEqual(self.selected_ids(), [])
+        history = self.character_history()
+        self.assertIn("Would remove added credit · '/generated/alpha.png'", history.effects.toPlainText())
+        self.assertIn("Preserve existing credit · '/generated/beta.png'", history.effects.toPlainText())
+        self.assertTrue(history.undo_button.isEnabled())
+        generation = self.window.model._generation
+        QTest.keyClick(history.undo_button, Qt.Key.Key_Space)
+        history.undo()
+        wait_for_generation_after(self.window, generation, expected_count=3, description='character undo')
+        self.assertIn('Removed the added credit from 1 of 2', history.feedback.text())
+        self.assertFalse(history.undo_button.isEnabled())
+        with catalog.connect(self.db) as db:
+            self.assertEqual(set(map(tuple, db.execute("SELECT * FROM asset_entities"))), before)
+        again = self.character_history()
+        self.assertFalse(again.undo_button.isEnabled())
+        self.assertIn('already been undone', again.feedback.text())
+
+    def test_character_group_unassigned_filter_removes_only_captured_targets_and_undo_restores(self):
+        dialog = self.open_character_preview('alpha', unassigned=True)
+        dialog.preview_button.click()
+        wait_for_gateway_condition(self.window, dialog.apply_button.isEnabled,
+                                   description='preview a filtered assignment')
+        model = self.window.model
+        generation = model._generation
+        dialog.apply_button.click()
+        wait_for_generation_after(self.window, generation, expected_count=1,
+                                  description='assigned artwork leaves Unassigned')
+        wait_for_gateway_condition(self.window, lambda: self.window._bulk_restore_intent is None,
+                                   description='selection restoration completed without substitution')
+        self.assertIs(model._query.character, CharacterFilter.UNASSIGNED)
+        self.assertEqual(model.loaded_asset_at(0)['asset_id'], 'gamma')
+        self.assertFalse(self.selected_ids())
+        self.assertIn('Added credit', dialog.effects.toPlainText())
+        history = self.character_history()
+        generation = model._generation
+        history.undo_button.click()
+        wait_for_generation_after(self.window, generation, expected_count=2,
+                                  description='assignment reversal restores Unassigned artwork')
+        self.assertEqual(model.loaded_asset_at(0)['asset_id'], 'alpha')
+        self.assertIn('Removed added credit', history.effects.toPlainText())
+
+    def test_character_group_intervening_edit_on_unchanged_member_blocks_apply(self):
+        dialog = self.ready_character_group()
+        with catalog.connect(self.db) as db:
+            db.execute("UPDATE assets SET workflow_state='ignored' WHERE asset_id='beta'")
+            before = tuple(db.iterdump())
+        dialog.apply_button.click()
+        wait_for_gateway_condition(self.window, lambda: 'Request refused' in dialog.feedback.text(),
+                                   description='reject stale character preview')
+        self.assertFalse(dialog.apply_button.isEnabled())
+        with catalog.connect(self.db) as db:
+            self.assertEqual(tuple(db.iterdump()), before)
+
+    def test_character_group_lost_acknowledgement_and_stale_undo(self):
+        dialog = self.ready_character_group()
+        original = metadata.apply_character_batch
+
+        def lost_reply(*args):
+            original(*args)
+            raise RuntimeError('lost reply after commit')
+
+        with patch.object(metadata, 'apply_character_batch', side_effect=lost_reply) as apply:
+            dialog.apply_button.click()
+            wait_for_gateway_condition(
+                self.window, lambda: 'is recorded' in dialog.feedback.text() and self.window.model._actionable,
+                description='resolve unknown character write through its exact group')
+            self.assertEqual(apply.call_count, 1)
+        self.assertFalse(dialog.apply_button.isEnabled())
+        history = self.character_history()
+        self.assertTrue(history.undo_button.isEnabled())
+        with catalog.connect(self.db) as db:
+            db.execute("UPDATE assets SET workflow_state='reviewed' WHERE asset_id='beta'")
+            before = tuple(db.iterdump())
+        history.undo_button.click()
+        wait_for_gateway_condition(self.window, lambda: 'Undo refused' in history.feedback.text(),
+                                   description='reject stale character undo')
+        self.assertFalse(history.undo_button.isEnabled())
+        with catalog.connect(self.db) as db:
+            self.assertEqual(tuple(db.iterdump()), before)
 
     def test_keyboard_multiselection_captured_ids_control_invalidation_and_selection_filter_drift(self):
         self.select('alpha')
