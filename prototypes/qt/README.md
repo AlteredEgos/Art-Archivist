@@ -160,8 +160,13 @@ To find artwork that still needs character tagging, set **Character assignment**
 to **Unassigned** and choose **Apply filters**. An artist, project or other
 entity alone leaves the artwork in this view. Assigning its first Character
 removes it from these results. **Assigned** shows artwork with at least one
-Character, once per artwork. Both options combine with the other filters and
-use only catalog assignments. **All** removes this restriction.
+Character, once per artwork. **All** removes this restriction.
+
+Use **Exactly one** or **Two or more** to review artwork by the number of
+distinct Characters assigned in the catalog. Aliases and other entity types
+do not count. For example, choose Mira under **Assigned entity**, select
+**Two or more**, and apply the filters to find artwork tagged with Mira and
+at least one other Character. The filters use recorded assignments only.
 
 Choose **Tags and entities…** beside the inspector to create/rename tags and
 Character, Artist, Project, Location, Client or Franchise entities. The manager

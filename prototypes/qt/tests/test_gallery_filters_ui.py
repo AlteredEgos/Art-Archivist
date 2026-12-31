@@ -1188,6 +1188,67 @@ class GalleryFilterWindowTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_character_count_filters_intersect_picker_and_refresh_after_unassignment(self):
+        window = self.window
+        model = window.model
+        self.until(lambda: model._actionable)
+        robin, aster, mira = [metadata.create_entity(self.database, "Character", name)["entity_id"]
+                               for name in ("Robin", "Aster", "Mira")]
+        artist = metadata.create_entity(self.database, "Artist", "Robin")["entity_id"]
+        for index, entities in enumerate(((robin, aster), (robin, aster, mira),
+                                          (robin, artist), (aster, mira))):
+            for entity in entities:
+                metadata.assign_entity(self.database, f"generated-{index:04}", entity)
+
+        box = window.character_filter_box
+        picker = window.gallery_entity_picker
+        generation = model._generation
+        picker.set_choice(robin, "Robin · Character")
+        box.setCurrentText("Two or more")
+        self.assertIs(box.currentData(), CharacterFilter.MULTIPLE)
+        self.assertEqual(model._generation, generation)
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.character is CharacterFilter.MULTIPLE)
+        self.assertEqual(model._query.entity_id, robin)
+        self.assertEqual(model.rowCount(), 2)
+        self.assertEqual(model.asset_at(0)["asset_id"], "generated-0000")
+
+        window.gallery.setCurrentIndex(model.index(0))
+        self.until(lambda: window._selected_asset() is not None and window.metadata_button.isEnabled())
+        with patch.object(MetadataEditor, "exec", lambda dialog: dialog.show()):
+            window.metadata_button.click()
+        editor = window.findChild(MetadataEditor)
+        self.assertIsNotNone(editor)
+        try:
+            panel = editor.entities
+            editor.findChild(QTabWidget).setCurrentWidget(panel)
+            self.until(lambda: panel.selected_record() is not None and panel.unassign_button.isEnabled())
+            self.assertEqual(panel.selected_record()["entity_id"], aster)
+            generation = model._generation
+            panel.unassign_button.click()
+            self.until(lambda: model._generation > generation and model._actionable and
+                       not window._mutation_pending and window._metadata_focus_intent is None)
+            self.assertEqual(model.rowCount(), 1)
+            self.assertEqual(model.asset_at(0)["asset_id"], "generated-0001")
+            self.assertEqual(window.filter_feedback.text(), "Applied: 1 matching asset.")
+            self.assertFalse(window.gallery.currentIndex().isValid())
+            self.assertEqual(editor.asset_id, "generated-0000")
+        finally:
+            editor.close()
+
+        box.setCurrentText("Exactly one")
+        self.assertIs(model._query.character, CharacterFilter.MULTIPLE)
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.character is CharacterFilter.SINGLE)
+        self.assertEqual(model._query.entity_id, robin)
+        self.assertEqual([model.asset_at(i)["asset_id"] for i in range(model.rowCount())],
+                         ["generated-0000", "generated-0002"])
+        window.clear_filters_button.click()
+        self.until(lambda: model._actionable and model._query == GalleryQuery())
+        self.assertIs(box.currentData(), CharacterFilter.ALL)
+        self.assertIsNone(picker.selected_id)
+        self.assertEqual(model.rowCount(), 300)
+
     def test_unassigned_character_filter_drops_edited_asset_without_retargeting(self):
         model = self.window.model
         self.until(lambda: model._actionable)

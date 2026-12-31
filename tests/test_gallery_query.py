@@ -220,6 +220,19 @@ class GalleryQueryTests(unittest.TestCase):
         self.assertEqual(robin.token.count, len(ties) + 2)
         self.assertEqual([row["asset_id"] for row in robin.rows[:2]], ["asset-2", "asset-0"])
 
+        single = query.with_facets(character=CharacterFilter.SINGLE)
+        first = self._first(single)
+        self.assertEqual(first.token.count, PAGE_SIZE + 1)
+        with snapshot(self.reader, self.path) as context:
+            second = later_page(self.reader, context, single, first.token, self.incarnation, 1, 1)
+            self.assertEqual([r["asset_id"] for r in (*first.rows, *second.rows)], ["asset-0", *ties])
+            rank = rank_for_asset(self.reader, context, single, first.token,
+                                  self.incarnation, 1, ties[-1])
+            self.assertEqual(rank.row, PAGE_SIZE)
+            with self.assertRaises(ViewChanged):
+                later_page(self.reader, context, single.with_facets(character=CharacterFilter.MULTIPLE),
+                           first.token, self.incarnation, 1, 1)
+
     def test_character_sort_refreshes_after_rename_and_unassignment(self):
         query = GalleryQuery(order=GalleryOrder.CHARACTER_ASC, media_type="image/png")
         mira = metadata.create_entity(self.path, "Character", "Mira")
@@ -297,6 +310,38 @@ class GalleryQueryTests(unittest.TestCase):
                 (assigned.with_facets(entity_id="entity-artist"), ["asset-0"]),
                 (unassigned.with_facets(entity_id="entity-artist"), ["asset-1"]),
                 (unassigned.with_facets(entity_id="entity-character"), [])):
+            with self.subTest(query=query):
+                first = self._first(query)
+                self.assertEqual(first.token.count, len(expected))
+                self.assertEqual([row["asset_id"] for row in first.rows], expected)
+
+    def test_character_counts_ignore_aliases_and_other_types_before_entity_intersection(self):
+        self.writer.executemany(
+            "INSERT INTO entities(entity_id,entity_type,name,normalized_name) "
+            "VALUES(?,'Character',?,?)",
+            (("second", "Finch", "finch"), ("third", "Wren", "wren")))
+        self.writer.execute(
+            "INSERT INTO entity_aliases(entity_id,entity_type,alias,normalized_alias) "
+            "VALUES('entity-character','Character','Redbreast','redbreast')")
+        # Asset 1 has only the Artist Robin. Asset 3 has both Robins, but
+        # only one Character even though that character has two aliases.
+        self.writer.executemany(
+            "INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,?)",
+            (("asset-0", "second"), ("asset-2", "second"), ("asset-2", "third"),
+             ("asset-3", "entity-character"), ("asset-3", "entity-artist")))
+        self.writer.commit()
+        single = GalleryQuery(character=CharacterFilter.SINGLE)
+        multiple = GalleryQuery(character=CharacterFilter.MULTIPLE)
+        manual = GalleryQuery(collection_id="collection-1", order=GalleryOrder.MANUAL_COLLECTION,
+                              character=CharacterFilter.MULTIPLE)
+        for query, expected in (
+                (single, ["asset-3"]),
+                (multiple, ["asset-0", "asset-2"]),
+                (single.with_facets(entity_id="entity-artist"), ["asset-3"]),
+                (single.with_facets(entity_id="entity-character"), ["asset-3"]),
+                (multiple.with_facets(entity_id="entity-character"), ["asset-0", "asset-2"]),
+                (multiple.with_facets(entity_id="third"), ["asset-2"]),
+                (manual, ["asset-2", "asset-0"])):
             with self.subTest(query=query):
                 first = self._first(query)
                 self.assertEqual(first.token.count, len(expected))
