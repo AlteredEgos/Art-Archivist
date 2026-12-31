@@ -177,6 +177,7 @@ class AssetModel(QAbstractListModel):
 
     generationPublished = Signal(int)
     pagePublished = Signal(int, int)
+    pageDiscarded = Signal(int, int)
     loadFailed = Signal(str)
     actionabilityChanged = Signal(bool)
     filterRestored = Signal(object)
@@ -618,6 +619,7 @@ class AssetModel(QAbstractListModel):
                 return
             self._pending_pages.discard(page)
             if reply.status != "ok":
+                self.pageDiscarded.emit(generation, page)
                 if reply.status in ("superseded", "cancelled"):
                     # Queue replacement is normal during scrolling. Leave the
                     # page eligible for the next viewport read. Notify the view
@@ -641,6 +643,7 @@ class AssetModel(QAbstractListModel):
             if page != 0 and value.page != page:
                 reason = "Gallery page changed during delivery"
                 self._failed_pages[page] = reason
+                self.pageDiscarded.emit(generation, page)
                 self.loadFailed.emit(reason)
                 start = page * self.page_size
                 self.dataChanged.emit(self.index(start), self.index(min(self._count - 1, start + self.page_size - 1)))
@@ -663,6 +666,7 @@ class AssetModel(QAbstractListModel):
         if reason:
             self._pending_pages.discard(page)
             self._failed_pages[page] = reason
+            self.pageDiscarded.emit(generation, page)
             self.loadFailed.emit(reason)
 
     @staticmethod
@@ -2432,6 +2436,8 @@ class GalleryView(QListView):
     reviewRequested = Signal(str)
     inspectRequested = Signal()
     filesPreviewed = Signal(list)
+    boundaryRequested = Signal(int)
+    navigationInterrupted = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2516,6 +2522,7 @@ class GalleryView(QListView):
             self._resize_restore_active = False
 
     def wheelEvent(self, event):  # noqa: N802 - Qt API
+        self.navigationInterrupted.emit()
         self._cancel_resize_anchor()
         super().wheelEvent(event)
 
@@ -2552,11 +2559,28 @@ class GalleryView(QListView):
         super().paintEvent(event)
 
     def mousePressEvent(self, event):  # noqa: N802 - Qt API
+        self.navigationInterrupted.emit()
         self._cancel_resize_anchor()
         super().mousePressEvent(event)
 
+    def focusOutEvent(self, event):  # noqa: N802 - Qt API
+        self.navigationInterrupted.emit()
+        super().focusOutEvent(event)
+
     def keyPressEvent(self, event: QKeyEvent):
+        self.navigationInterrupted.emit()
         self._cancel_resize_anchor()
+        if (event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End)
+                and event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)):
+            model = self.model()
+            if isinstance(model, AssetModel) and model.read_mode == "async" and model.rowCount():
+                row = 0 if event.key() == Qt.Key.Key_Home else model.rowCount() - 1
+                if model.loaded_asset_at(row, request_missing=False) is None:
+                    # Qt cannot move focus to a disabled placeholder. Leave the
+                    # current selection intact until the requested page arrives.
+                    self.boundaryRequested.emit(row)
+                    event.accept()
+                    return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.inspectRequested.emit()
             event.accept()
@@ -3209,6 +3233,15 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         selection_model = GallerySelectionModel(self.model, self.gallery)
         self.gallery.setSelectionModel(selection_model)
         selection_model.clearRequested.connect(self._explicit_gallery_clear)
+        self._pending_boundary = None
+        self.gallery.boundaryRequested.connect(self._request_boundary)
+        self.gallery.navigationInterrupted.connect(self._cancel_boundary)
+        for bar in (self.gallery.horizontalScrollBar(), self.gallery.verticalScrollBar()):
+            bar.actionTriggered.connect(self._cancel_boundary)
+            bar.sliderPressed.connect(self._cancel_boundary)
+        self.model.actionabilityChanged.connect(self._cancel_boundary)
+        self.model.pageDiscarded.connect(self._discard_boundary)
+        self.model.pagePublished.connect(self._finish_boundary)
         self.gallery.setItemDelegate(self.delegate)
         self.gallery.selectionModel().currentChanged.connect(self._show_detail)
         self.gallery.reviewRequested.connect(self.set_selected_state)
@@ -3781,13 +3814,54 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._duplicate_draft_touched = True
         self._apply_gallery_filters()
 
+    def _cancel_boundary(self, *_args):
+        self._pending_boundary = None
+
+    def _request_boundary(self, row):
+        model = self.model
+        if (self._closing or self._mutation_pending or not model._actionable
+                or model._token is None or not self.gallery.hasFocus()):
+            return
+        page = row // model.page_size
+        if page in model._failed_pages:
+            return
+        # Supersede older asynchronous selection restores without clearing
+        # the user's current selection or its detail while we wait.
+        self._selection_changed()
+        self._pending_boundary = (model._generation, page, model._token, self._selection_epoch, row)
+        model.request_page(page)
+
+    def _discard_boundary(self, generation, page):
+        if self._pending_boundary is not None and self._pending_boundary[:2] == (generation, page):
+            self._cancel_boundary()
+
+    def _finish_boundary(self, generation, page):
+        pending = self._pending_boundary
+        if pending is None or pending[:2] != (generation, page):
+            return
+        self._cancel_boundary()
+        _, _, token, epoch, row = pending
+        model = self.model
+        if (self._closing or self._mutation_pending or not self.gallery.hasFocus()
+                or not model._actionable or model._generation != generation
+                or model._token != token or self._selection_epoch != epoch):
+            return
+        asset = model.loaded_asset_at(row, request_missing=False)
+        if asset is None or not asset.get("targetable"):
+            return
+        index = model.index(row)
+        self.gallery.selectionModel().setCurrentIndex(index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        self.gallery.scrollTo(index)
+
     def _selection_changed(self, *_args):
+        self._cancel_boundary()
         if not self._clearing_gallery_selection and not self._model_reset_in_progress:
             self._selection_epoch += 1
             self._metadata_focus_intent = None
             self._bulk_restore_intent = None
 
     def _explicit_gallery_clear(self):
+        self._cancel_boundary()
         if self._closing or self._clearing_gallery_selection or self._model_reset_in_progress:
             return
         self._selection_epoch += 1
@@ -4059,6 +4133,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
     def closeEvent(self, event):
         if getattr(self, 'preparation', None) is not None:
             self.preparation.stop()
+        self._cancel_boundary()
         if not self._close_external_actions(event):
             return
         # Signals already queued by a finishing worker can arrive after waits.

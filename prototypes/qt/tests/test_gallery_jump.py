@@ -1,4 +1,5 @@
 """Deterministic foreground queue order on generated gallery jumps."""
+from dataclasses import replace
 import os
 from pathlib import Path
 import tempfile
@@ -13,11 +14,15 @@ from PySide6.QtWidgets import QApplication, QListView
 from artarchivist.catalog import connect
 from benchmarks.generate_catalog import generate
 from prototypes.qt.app import GalleryWindow, ThumbnailWorker
-from prototypes.qt.tests.gallery_wait import dispose_window_and_wait, wait_for_initial_generation
+from prototypes.qt.tests.gallery_wait import (
+    dispose_window_and_wait, wait_for_detail, wait_for_generation_after, wait_for_initial_generation,
+)
 from prototypes.qt.tests.thumbnail_fixture import isolate_thumbnail_authority
 
 
-class GalleryJumpTests(unittest.TestCase):
+class GalleryJumpFixture(unittest.TestCase):
+    count = 767
+
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
@@ -27,7 +32,7 @@ class GalleryJumpTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         database = root / 'generated.sqlite3'
-        generate(database, 767)
+        generate(database, self.count)
         # The benchmark uses POSIX placeholders. Thumbnail admission needs
         # native absolute paths, including a drive on Windows.
         with connect(database) as db:
@@ -47,8 +52,12 @@ class GalleryJumpTests(unittest.TestCase):
         self.worker = self.window.thumbnails
         self.view.setFixedSize(752, 420)
         self.window.show()
-        wait_for_initial_generation(self.window, expected_count=767)
-        self.until(lambda: not self.view.visualRect(self.model.index(766)).isEmpty()
+        wait_for_initial_generation(self.window, expected_count=self.count)
+        self.wait_for_layout()
+
+    def wait_for_layout(self):
+        last = self.model.rowCount() - 1
+        self.until(lambda: not self.view.visualRect(self.model.index(last)).isEmpty()
                    and self.view.verticalScrollBar().maximum() > 0)
 
     def until(self, ready):
@@ -88,6 +97,8 @@ class GalleryJumpTests(unittest.TestCase):
         self.assertEqual(self.queued().count(item), 1)
         self.assertLessEqual(len(self.queued()), 32)
 
+
+class GalleryJumpTests(GalleryJumpFixture):
     def test_explicit_jump_prioritizes_loaded_and_later_page_without_retargeting(self):
         focused = self.view.currentIndex()
         for row in (112, 386, 696):
@@ -114,3 +125,129 @@ class GalleryJumpTests(unittest.TestCase):
         self.assert_target_first(386)
         stale = self.model.loaded_asset_at(112)['asset_id']
         self.assertNotIn(stale, [item[0] for item in self.queued()])
+
+
+class FilteredKeyboardJumpTests(GalleryJumpFixture):
+    # Each of the four generated media types has 767 rows.
+    count = 3068
+
+    def setUp(self):
+        super().setUp()
+        self.apply_type('image/png')
+        self.view.setFocus()
+        self.until(self.view.hasFocus)
+        self.view.setCurrentIndex(self.model.index(0))
+        self.assert_selected(0)
+        self.assertIsNone(self.model.loaded_asset_at(766, request_missing=False))
+
+    def apply_type(self, mime):
+        generation = self.model._generation
+        box = self.window.type_box
+        box.setCurrentIndex(box.findData(mime))
+        self.window.apply_filters_button.click()
+        wait_for_generation_after(self.window, generation, expected_count=767)
+        self.assertEqual(self.model.loaded_asset_at(0)['media_type'], mime)
+        self.wait_for_layout()
+
+    def assert_selected(self, row):
+        self.assertEqual(self.view.currentIndex().row(), row)
+        self.assertEqual([index.row() for index in self.view.selectedIndexes()], [row])
+
+    def test_one_end_selects_last_filtered_asset_and_prioritizes_it(self):
+        QTest.keyClick(self.view, Qt.Key.Key_End)
+        self.until(lambda: self.view.currentIndex().row() == 766)
+        self.assert_selected(766)
+        target = self.model.loaded_asset_at(766, request_missing=False)
+        self.assertEqual(target['media_type'], 'image/png')
+        # PNGs occupy every fourth generated UUID, starting with zero.
+        self.assertEqual(target['asset_id'], '00000000-0000-0000-0000-000000003064')
+        wait_for_detail(self.window, target['asset_id'])
+        self.until(lambda: target['asset_id'] in [item[0] for item in self.queued()])
+        self.assert_target_first(766)
+
+    def hold_end_reply(self):
+        # Hold just the GUI delivery of a successful, real destination read.
+        client = self.window.catalog_client
+        submit = client.submit
+        held = []
+
+        def defer(category, operation, args=(), **kwargs):
+            if operation == 'page' and args[-1] == 766 // self.model.page_size:
+                callback = kwargs['callback']
+                kwargs['callback'] = lambda reply: held.append((callback, reply))
+            return submit(category, operation, args, **kwargs)
+
+        with patch.object(client, 'submit', side_effect=defer):
+            QTest.keyClick(self.view, Qt.Key.Key_End)
+            self.until(lambda: bool(held))
+        self.assert_selected(0)
+        (callback, reply), = held
+        self.assertEqual(reply.status, 'ok')
+        return lambda status='ok': callback(replace(reply, status=status))
+
+    def test_home_loads_first_page_after_eviction(self):
+        QTest.keyClick(self.view, Qt.Key.Key_End)
+        self.until(lambda: self.view.currentIndex().row() == 766)
+        self.model._cache.pop(0, None)
+        QTest.keyClick(self.view, Qt.Key.Key_Home)
+        self.until(lambda: self.view.currentIndex().row() == 0)
+        self.assert_selected(0)
+        wait_for_detail(self.window, '00000000-0000-0000-0000-000000000000')
+
+    def test_discarded_end_does_not_reactivate_on_later_page_read(self):
+        deliver = self.hold_end_reply()
+        deliver('superseded')
+        self.model.request_page(766 // self.model.page_size)
+        self.until(lambda: self.model.loaded_asset_at(766, request_missing=False) is not None)
+        self.assert_selected(0)
+
+    def test_focus_round_trip_cancels_end(self):
+        deliver = self.hold_end_reply()
+        self.window.search_box.setFocus()
+        self.assertTrue(self.window.search_box.hasFocus())
+        self.view.setFocus()
+        deliver()
+        self.assert_selected(0)
+
+    def test_new_end_supersedes_an_older_selection_restore(self):
+        with patch.object(self.model, 'request_rank') as rank:
+            self.window._restore_asset_selection(self.model.loaded_asset_at(1)['asset_id'])
+        ranked = rank.call_args.args[1]
+        deliver = self.hold_end_reply()
+        ranked(1, None)
+        self.assert_selected(0)
+        deliver()
+        self.assert_selected(766)
+
+    def test_keypad_end_reaches_unloaded_destination(self):
+        QTest.keyClick(self.view, Qt.Key.Key_End, Qt.KeyboardModifier.KeypadModifier)
+        self.until(lambda: self.model.loaded_asset_at(766, request_missing=False) is not None)
+        self.assert_selected(766)
+
+    def test_home_at_first_row_supersedes_pending_end(self):
+        deliver = self.hold_end_reply()
+        QTest.keyClick(self.view, Qt.Key.Key_Home)
+        deliver()
+        self.assertIsNotNone(self.model.loaded_asset_at(766, request_missing=False))
+        self.assert_selected(0)
+
+    def test_mouse_selection_supersedes_pending_end(self):
+        deliver = self.hold_end_reply()
+        point = self.view.visualRect(self.model.index(1)).center()
+        self.assertTrue(self.view.viewport().rect().contains(point))
+        QTest.mouseClick(self.view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        self.assert_selected(1)
+        deliver()
+        self.assertIsNotNone(self.model.loaded_asset_at(766, request_missing=False))
+        self.assert_selected(1)
+
+    def test_old_end_cannot_select_same_rank_in_new_filter(self):
+        deliver = self.hold_end_reply()
+        self.apply_type('image/jpeg')
+        self.view.setCurrentIndex(self.model.index(0))
+        deliver()
+        self.assertIsNone(self.model.loaded_asset_at(766, request_missing=False))
+        self.model.request_page(766 // self.model.page_size)
+        self.until(lambda: self.model.loaded_asset_at(766, request_missing=False) is not None)
+        self.assertEqual(self.model.loaded_asset_at(766)['media_type'], 'image/jpeg')
+        self.assert_selected(0)
