@@ -383,6 +383,11 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertIsNone(self.window.model._query.tag_id)
         self.assertEqual(picker.selected_id, "deleted-tag")
         self.assertIn("draft retained", self.window.filter_feedback.text())
+        refusal = self.window.filter_feedback.text()
+        previous = self.window.model._generation
+        self.window.model.refresh()
+        self.until(lambda: self.window.model._generation > previous and self.window.model._actionable)
+        self.assertEqual(self.window.filter_feedback.text(), refusal)
         self.window.search_box.setText("x" * 513)
         previous = self.window.model._generation
         self.window.apply_filters_button.click()
@@ -1072,6 +1077,59 @@ class GalleryFilterWindowTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_gallery_refresh_preserves_unapplied_draft_after_showing_count(self):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        self.window.search_box.setText("0000.png")
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.path_text == "0000.png")
+        self.assertEqual(self.window.filter_feedback.text(), "Applied: 1 matching asset.")
+        self.window.search_box.setText("0001.png")
+        notice = self.window.filter_feedback.text()
+        self.assertIn("Draft changed", notice)
+        generation = model._generation
+        model.refresh()
+        self.until(lambda: model._generation > generation and model._actionable)
+        self.assertEqual(model._query.path_text, "0000.png")
+        self.assertEqual(self.window.search_box.text(), "0001.png")
+        self.assertEqual(self.window.filter_feedback.text(), notice)
+
+    def test_assigning_last_unassigned_match_updates_filter_count(self):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        character = metadata.create_entity(self.database, "Character", "Robin")
+        self.window.search_box.setText("0000.png")
+        box = self.window.character_filter_box
+        box.setCurrentIndex(box.findData(CharacterFilter.UNASSIGNED))
+        generation = model._generation
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._generation > generation and model._actionable and
+                   model._query.character is CharacterFilter.UNASSIGNED and
+                   model._query.path_text == "0000.png")
+        self.assertEqual(model.rowCount(), 1)
+        self.assertEqual(self.window.statusBar().currentMessage(), "1 matching asset")
+        self.window.gallery.setCurrentIndex(model.index(0))
+        self.until(lambda: self.window._selected_asset() is not None)
+        target = self.window._selected_asset()["asset_id"]
+        self.assertEqual(target, "generated-0000")
+        editor = MetadataEditor(self.database, target, "Captured target", self.window,
+                                catalog_window=self.window)
+        editor.show()
+        try:
+            panel = editor.entities
+            self.until(lambda: panel.selected_record() is not None and
+                       panel.selected_record()["entity_id"] == character["entity_id"] and
+                       panel.assign_button.isEnabled())
+            generation = model._generation
+            panel.assign_button.click()
+            self.until(lambda: model._generation > generation and model._actionable and
+                       not self.window._mutation_pending and model.rowCount() == 0 and
+                       self.window._metadata_focus_intent is None)
+            self.assertEqual(self.window.statusBar().currentMessage(), "0 matching assets")
+            self.assertEqual(self.window.filter_feedback.text(), "Applied filters: 0 matching assets.")
+        finally:
+            editor.close()
+
     def test_unassigned_character_filter_drops_edited_asset_without_retargeting(self):
         model = self.window.model
         self.until(lambda: model._actionable)
@@ -1105,6 +1163,7 @@ class GalleryFilterWindowTests(unittest.TestCase):
             panel.assign_button.click()
             self.until(lambda: not self.window._mutation_pending and model._actionable and
                        model.rowCount() == 299 and self.window._metadata_focus_intent is None)
+            self.assertIn("299 matching assets", self.window.filter_feedback.text())
             assigned = metadata.get_asset_metadata(self.database, target)["entities"]
             self.assertEqual([row["name"] for row in assigned], ["Robin"])
             self.assertEqual(model.asset_at(0)["asset_id"], "generated-0001")
