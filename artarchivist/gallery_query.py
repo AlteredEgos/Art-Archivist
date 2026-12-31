@@ -50,6 +50,8 @@ class LookupKind(str, Enum):
 class CharacterFilter(Enum):
     ALL = "all"
     ASSIGNED = "assigned"
+    SINGLE = "single"
+    MULTIPLE = "multiple"
     UNASSIGNED = "unassigned"
 
 
@@ -255,10 +257,17 @@ def compile_query(query: GalleryQuery) -> CompiledQuery:
         params.append(query.entity_id)
     if query.character is not CharacterFilter.ALL:
         # Start with this asset's assignments, independent of the entity picker.
-        assigned = ("EXISTS (SELECT 1 FROM asset_entities AS ae "
-                    "CROSS JOIN entities AS e ON e.entity_id=ae.entity_id "
-                    "WHERE ae.asset_id=assets.asset_id AND e.entity_type='Character')")
-        clauses.append(assigned if query.character is CharacterFilter.ASSIGNED else "NOT " + assigned)
+        characters = ("SELECT 1 FROM asset_entities AS ae "
+                      "CROSS JOIN entities AS e ON e.entity_id=ae.entity_id "
+                      "WHERE ae.asset_id=assets.asset_id AND e.entity_type='Character'")
+        if query.character in (CharacterFilter.SINGLE, CharacterFilter.MULTIPLE):
+            # Each (asset_id, entity_id) pair is unique. The second Character
+            # distinguishes group artwork without counting every assignment.
+            clauses.append(f"(SELECT COUNT(*) FROM ({characters} LIMIT 2))=?")
+            params.append(1 if query.character is CharacterFilter.SINGLE else 2)
+        else:
+            assigned = f"EXISTS ({characters})"
+            clauses.append(assigned if query.character is CharacterFilter.ASSIGNED else "NOT " + assigned)
     return CompiledQuery(from_sql, " WHERE " + " AND ".join(clauses) if clauses else "",
                          tuple(params), sort_sql + (" DESC" if descending else " ASC") +
                          ",assets.asset_id ASC", sort_sql, descending)

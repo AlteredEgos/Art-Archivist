@@ -3111,6 +3111,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.character_filter_box.setObjectName("characterAssignmentFilter")
         self.character_filter_box.setAccessibleName("Character assignment")
         for label, value in (("All", CharacterFilter.ALL), ("Assigned", CharacterFilter.ASSIGNED),
+                             ("Exactly one", CharacterFilter.SINGLE),
+                             ("Two or more", CharacterFilter.MULTIPLE),
                              ("Unassigned", CharacterFilter.UNASSIGNED)):
             self.character_filter_box.addItem(label, value)
         self.character_filter_box.currentIndexChanged.connect(self._draft_edited)
