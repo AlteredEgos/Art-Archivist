@@ -151,6 +151,13 @@ enumeration. Very large trees still need a future streaming inventory.
 
 ## Tags and entities
 
+To find artwork that still needs character tagging, set **Character assignment**
+to **Unassigned** and choose **Apply filters**. An artist, project or other
+entity alone leaves the artwork in this view. Assigning its first Character
+removes it from these results. **Assigned** shows artwork with at least one
+Character, once per artwork. Both options combine with the other filters and
+use only catalog assignments. **All** removes this restriction.
+
 Choose **Tags and entities…** beside the inspector to create/rename tags and
 Character, Artist, Project, Location, Client or Franchise entities. The manager
 also opens with no selected asset for taxonomy setup; explicit assignment buttons
@@ -204,9 +211,14 @@ use the catalog's first-discovery time, rather than file modification time.
 Filename and full path can be sorted in either direction; these are literal,
 case-sensitive Unicode orders, not locale or natural-number orders. Filename
 sorting recognizes both slash styles in stored paths. Rating can be sorted
-highest or lowest first; unrated assets come last in both cases. Equal keys
-always use ascending asset UUID so page boundaries and selection restoration
-stay deterministic.
+highest or lowest first; unrated assets come last in both cases.
+
+**Character A–Z** uses the canonical names of assigned Character entities,
+ignoring case and aliases. An artwork with several characters appears once,
+under the first name alphabetically. Artwork without a character comes last.
+You can combine this order with the **Entity** filter to narrow the gallery
+to a specific character. All sorts break ties by ascending asset UUID so page
+boundaries and selection restoration stay deterministic.
 
 Sorting reads catalog metadata in the background and does not scan originals.
 Clear filters retains the selected sort. Manual collections always use their

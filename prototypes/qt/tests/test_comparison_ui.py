@@ -163,6 +163,13 @@ class ComparisonTests(unittest.TestCase):
             self.assertTrue(self.spin(lambda: not worker.isRunning()))
         self.assertTrue(worker.cleanup_complete)
 
+    def wait_for_delivery(self, worker, images):
+        # The thread can finish between processing Qt events and checking
+        # isRunning(), leaving even a refusal's null image queued.
+        self.assertTrue(self.spin(lambda: not worker.isRunning() and bool(images)),
+                        "Expected worker completion and queued image delivery")
+        self.assertEqual(len(images), 1)
+
     def start_worker(self, mode="original", asset=None, limits=OriginalLimits()):
         worker = ComparisonWorker(self.db, self.root / "cache", asset or self.asset,
                                   ("generated", mode, time.monotonic()), mode, limits)
@@ -170,7 +177,7 @@ class ComparisonTests(unittest.TestCase):
         worker.delivered.connect(lambda outcome, image: worker.received_images.append(image))
         self.addCleanup(lambda: self.drain(worker))
         worker.start()
-        self.assertTrue(self.spin(lambda: not worker.isRunning()))
+        self.wait_for_delivery(worker, worker.received_images)
         return worker
 
     def source_backed(self, asset=None):
@@ -314,8 +321,7 @@ class ComparisonTests(unittest.TestCase):
             db.execute("UPDATE assets SET rating=4 WHERE asset_id=?", (self.asset["asset_id"],))
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()
         worker.start()
-        self.assertTrue(self.spin(lambda: not worker.isRunning()))
-        self.app.processEvents()
+        self.wait_for_delivery(worker, images)
         self.assertEqual(worker.outcome.status, "ready", worker.outcome.message)
         self.assertTrue(worker.outcome.metadata_drift)
         self.assertEqual(worker.outcome.observed_revision, self.asset["revision"] + 1)

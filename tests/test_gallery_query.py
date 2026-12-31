@@ -11,10 +11,11 @@ import threading
 import time
 import unittest
 
+from artarchivist import metadata
 from artarchivist.catalog import initialize
 from artarchivist.curation import FavoriteFilter, RatingFilter, RatingMode
 from artarchivist.gallery_query import (
-    GalleryOrder, GalleryQuery, LookupKind, StaleFilter, StaleTarget, ViewChanged,
+    CharacterFilter, GalleryOrder, GalleryQuery, LookupKind, StaleFilter, StaleTarget, ViewChanged,
     PAGE_SIZE, OVERFLOW_TEXT, compile_query, count_first_page, detail_for_asset,
     later_page, lookup_sources, lookup_taxonomy, normalize_lookup_text,
     rank_for_asset,
@@ -135,6 +136,7 @@ class GalleryQueryTests(unittest.TestCase):
                        {"path_text": "x" * 513}, {"path_text": "bad\x00path"},
                        {"duplicate_digest": "x" * 257},
                        {"rating": "five"}, {"favorite": "favorites"},
+                       {"character": "assigned"}, {"character": None}, {"character": True},
                        {"collection_id": "collection-1"},
                        {"order": GalleryOrder.MANUAL_COLLECTION}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
@@ -187,6 +189,52 @@ class GalleryQueryTests(unittest.TestCase):
                         self.assertEqual(rank.row, index)
                 self.assertEqual(query.clear_filters().order, order)
 
+    def test_character_sort_canonical_names_and_uuid_ties_across_pages(self):
+        query = GalleryQuery(order=GalleryOrder.CHARACTER_ASC)
+        # After normalization, mira precedes Robin but follows Robin's alias
+        # Bird. Asset 2 has both characters and must appear only once.
+        mira = metadata.create_entity(self.path, "Character", "mira")
+        metadata.assign_entity(self.path, "asset-2", mira["entity_id"])
+        ties = [f"tie-{i:04}" for i in range(PAGE_SIZE)]
+        self.writer.executemany(
+            "INSERT INTO assets(asset_id,current_path,media_type,sha256,byte_size) "
+            "VALUES(?,?,'image/png','generated',1)",
+            ((key, f"/generated/{key}.png") for key in reversed(ties)))
+        self.writer.executemany(
+            "INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,'entity-character')",
+            ((key,) for key in reversed(ties)))
+        self.writer.commit()
+
+        # Asset 1 has only the Artist Robin, and asset 3 has no assignments.
+        expected = ["asset-2", "asset-0", *ties, "asset-1", "asset-3"]
+        first = self._first(query)
+        with snapshot(self.reader, self.path) as context:
+            second = later_page(self.reader, context, query, first.token, self.incarnation, 1, 1)
+            self.assertEqual([r["asset_id"] for r in (*first.rows, *second.rows)], expected)
+            for index in (0, 1, PAGE_SIZE - 1, PAGE_SIZE, len(expected) - 2, len(expected) - 1):
+                rank = rank_for_asset(self.reader, context, query, first.token,
+                                      self.incarnation, 1, expected[index])
+                self.assertEqual(rank.row, index)
+        # Filtering by Robin still sorts each match by its first character.
+        robin = self._first(query.with_facets(entity_id="entity-character"))
+        self.assertEqual(robin.token.count, len(ties) + 2)
+        self.assertEqual([row["asset_id"] for row in robin.rows[:2]], ["asset-2", "asset-0"])
+
+    def test_character_sort_refreshes_after_rename_and_unassignment(self):
+        query = GalleryQuery(order=GalleryOrder.CHARACTER_ASC, media_type="image/png")
+        mira = metadata.create_entity(self.path, "Character", "Mira")
+        metadata.assign_entity(self.path, "asset-3", mira["entity_id"])
+        first = self._first(query)
+        self.assertEqual([r["asset_id"] for r in first.rows], ["asset-3", "asset-0", "asset-1"])
+        metadata.rename_entity(self.path, "entity-character", "Ash")
+        with snapshot(self.reader, self.path) as context, self.assertRaises(ViewChanged):
+            rank_for_asset(self.reader, context, query, first.token, self.incarnation, 1, "asset-0")
+        self.assertEqual([r["asset_id"] for r in self._first(query).rows],
+                         ["asset-0", "asset-3", "asset-1"])
+        metadata.unassign_entity(self.path, "asset-0", "entity-character")
+        self.assertEqual([r["asset_id"] for r in self._first(query).rows],
+                         ["asset-3", "asset-0", "asset-1"])
+
     def test_sort_change_invalidates_old_token_and_collections_refuse_nonmanual_order(self):
         first = self._first()
         with snapshot(self.reader, self.path) as context:
@@ -233,6 +281,43 @@ class GalleryQueryTests(unittest.TestCase):
         self.assertEqual(self._first(GalleryQuery(rating=RatingFilter(RatingMode.UNRATED))).token.count, 1)
         self.assertEqual(self._first(GalleryQuery(rating=RatingFilter(RatingMode.AT_LEAST, 4))).token.count, 3)
         self.assertEqual(self._first(GalleryQuery(favorite=FavoriteFilter.NOT_FAVORITES)).token.count, 1)
+
+    def test_character_assignment_counts_assets_and_intersects_exact_entities(self):
+        self.writer.execute(
+            "INSERT INTO entities(entity_id,entity_type,name,normalized_name) "
+            "VALUES('second','Character','Finch','finch')")
+        self.writer.executemany("INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,?)",
+                                (("asset-0", "second"), ("asset-0", "entity-artist")))
+        self.writer.commit()
+        assigned = GalleryQuery(character=CharacterFilter.ASSIGNED)
+        unassigned = assigned.with_facets(character=CharacterFilter.UNASSIGNED)
+        for query, expected in (
+                (assigned, ["asset-0", "asset-2"]),
+                (unassigned, ["asset-1", "asset-3"]),
+                (assigned.with_facets(entity_id="entity-artist"), ["asset-0"]),
+                (unassigned.with_facets(entity_id="entity-artist"), ["asset-1"]),
+                (unassigned.with_facets(entity_id="entity-character"), [])):
+            with self.subTest(query=query):
+                first = self._first(query)
+                self.assertEqual(first.token.count, len(expected))
+                self.assertEqual([row["asset_id"] for row in first.rows], expected)
+
+    def test_character_filter_preserves_manual_order_and_filtered_rank(self):
+        self.writer.execute("UPDATE collection_members SET position=2 WHERE asset_id='asset-0'")
+        self.writer.execute("INSERT INTO collection_members(collection_id,asset_id,position) "
+                            "VALUES('collection-1','asset-1',1)")
+        self.writer.commit()
+        manual = GalleryQuery(collection_id="collection-1", order=GalleryOrder.MANUAL_COLLECTION)
+        query = manual.with_facets(character=CharacterFilter.ASSIGNED)
+        first = self._first(query)
+        self.assertEqual([row["asset_id"] for row in first.rows], ["asset-2", "asset-0"])
+        with snapshot(self.reader, self.path) as context:
+            for asset_id, expected in (("asset-0", 1), ("asset-1", None)):
+                rank = rank_for_asset(self.reader, context, query, first.token,
+                                      self.incarnation, 1, asset_id)
+                self.assertEqual(rank.row, expected)
+        self.assertIs(manual.character, CharacterFilter.ALL)
+        self.assertEqual(query.clear_filters(), manual)
 
     def test_valid_zero_missing_selected_id_and_collection_clear(self):
         zero = self._first(GalleryQuery(tag_id="tag-empty", entity_id="entity-empty"))

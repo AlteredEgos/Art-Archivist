@@ -39,11 +39,18 @@ class GalleryOrder(str, Enum):
     FILENAME_DESC = "filename_desc"
     RATING_HIGH = "rating_high"
     RATING_LOW = "rating_low"
+    CHARACTER_ASC = "character_asc"
 
 
 class LookupKind(str, Enum):
     TAG = "tag"
     ENTITY = "entity"
+
+
+class CharacterFilter(Enum):
+    ALL = "all"
+    ASSIGNED = "assigned"
+    UNASSIGNED = "unassigned"
 
 
 class StaleFilter(ValueError):
@@ -80,6 +87,7 @@ class GalleryQuery:
     duplicate_digest: str | None = None
     collection_id: str | None = None
     order: GalleryOrder = GalleryOrder.LIBRARY
+    character: CharacterFilter = CharacterFilter.ALL
 
     def __post_init__(self) -> None:
         if self.state is not None and (type(self.state) is not str or self.state not in REVIEW_STATES):
@@ -96,6 +104,8 @@ class GalleryQuery:
             raise ValueError("Duplicate digest cannot be empty")
         if type(self.rating) is not RatingFilter or type(self.favorite) is not FavoriteFilter:
             raise ValueError("Curation facets require typed filter values")
+        if type(self.character) is not CharacterFilter:
+            raise ValueError("Unknown character assignment filter")
         _optional_text(self.path_text, "literal path", 512)
         if type(self.path_text) is not str:
             raise ValueError("Literal path must be text")
@@ -113,7 +123,7 @@ class GalleryQuery:
     def with_facets(self, **changes: Any) -> GalleryQuery:
         """Apply selected facet changes; an untouched duplicate digest persists."""
         allowed = {"state", "source_id", "media_type", "tag_id", "entity_id", "rating",
-                   "favorite", "path_text", "duplicate_digest"}
+                   "favorite", "character", "path_text", "duplicate_digest"}
         if not set(changes) <= allowed:
             raise ValueError("Unknown or base-view gallery facet")
         return replace(self, **changes)
@@ -211,6 +221,13 @@ def compile_query(query: GalleryQuery) -> CompiledQuery:
         sort_sql = "COALESCE(-assets.rating,1)"
     elif query.order is GalleryOrder.RATING_LOW:
         sort_sql = "COALESCE(assets.rating,6)"
+    elif query.order is GalleryOrder.CHARACTER_ASC:
+        # Start with this asset's assignments, even when the catalog has many
+        # characters. A prefix puts unassigned assets last with a non-null key
+        # shared by page ordering and rank comparisons.
+        sort_sql = ("COALESCE('0' || (SELECT MIN(e.normalized_name) "
+                    "FROM asset_entities AS ae CROSS JOIN entities AS e ON e.entity_id=ae.entity_id "
+                    "WHERE ae.asset_id=assets.asset_id AND e.entity_type='Character'), '1') COLLATE BINARY")
     for field, value in (("workflow_state", query.state), ("source_id", query.source_id),
                          ("media_type", query.media_type)):
         if value is not None:
@@ -236,6 +253,12 @@ def compile_query(query: GalleryQuery) -> CompiledQuery:
     if query.entity_id is not None:
         clauses.append("EXISTS (SELECT 1 FROM asset_entities AS ae WHERE ae.asset_id=assets.asset_id AND ae.entity_id=?)")
         params.append(query.entity_id)
+    if query.character is not CharacterFilter.ALL:
+        # Start with this asset's assignments, independent of the entity picker.
+        assigned = ("EXISTS (SELECT 1 FROM asset_entities AS ae "
+                    "CROSS JOIN entities AS e ON e.entity_id=ae.entity_id "
+                    "WHERE ae.asset_id=assets.asset_id AND e.entity_type='Character')")
+        clauses.append(assigned if query.character is CharacterFilter.ASSIGNED else "NOT " + assigned)
     return CompiledQuery(from_sql, " WHERE " + " AND ".join(clauses) if clauses else "",
                          tuple(params), sort_sql + (" DESC" if descending else " ASC") +
                          ",assets.asset_id ASC", sort_sql, descending)

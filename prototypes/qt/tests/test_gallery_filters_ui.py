@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QListWidgetItem, QMessageBox
 from artarchivist.catalog import connect, index_file, initialize
 from artarchivist.sources import add_source
 from artarchivist import collections as collection_api, curation, metadata
-from artarchivist.gallery_query import GalleryOrder, GalleryPage, GalleryQuery
+from artarchivist.gallery_query import CharacterFilter, GalleryOrder, GalleryPage, GalleryQuery
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow, MetadataEditor
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt import gallery_operations
@@ -124,6 +124,30 @@ class GalleryFilterWindowTests(unittest.TestCase):
             self.assertIs(model._query.order, GalleryOrder.RATING_HIGH)
         finally:
             editor.close()
+
+    def test_character_sort_applies_with_favorites_using_first_canonical_character(self):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        with connect(self.database) as db:
+            db.execute("UPDATE assets SET favorite=1 WHERE asset_id <= 'generated-0003'")
+        artist = metadata.create_entity(self.database, "Artist", "Aaron")["entity_id"]
+        birch = metadata.create_entity(self.database, "Character", "Birch")["entity_id"]
+        zinnia = metadata.create_entity(self.database, "Character", "Zinnia")["entity_id"]
+        alder = metadata.create_entity(self.database, "Character", "alder")["entity_id"]
+        metadata.add_entity_alias(self.database, birch, "Abel")
+        for number, entity in ((0, artist), (1, birch), (2, zinnia), (2, alder), (3, alder)):
+            metadata.assign_entity(self.database, f"generated-{number:04}", entity)
+
+        favorites = self.window.favorite_filter_box
+        favorites.setCurrentIndex(favorites.findData(curation.FavoriteFilter.FAVORITES))
+        sort = self.window.sort_box
+        sort.setCurrentIndex(sort.findData(GalleryOrder.CHARACTER_ASC.value))
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.order is GalleryOrder.CHARACTER_ASC)
+        self.assertIs(model._query.favorite, curation.FavoriteFilter.FAVORITES)
+        self.assertEqual(model.rowCount(), 4)
+        self.assertEqual([model.asset_at(i)["asset_id"] for i in range(4)],
+                         ["generated-0002", "generated-0003", "generated-0001", "generated-0000"])
 
     def test_library_sort_survives_manual_collection_round_trip(self):
         self.until(lambda: self.window.model._actionable)
@@ -952,6 +976,59 @@ class GalleryFilterWindowTests(unittest.TestCase):
                              [tag_id])
         finally:
             editor.close()
+
+    def test_unassigned_character_filter_drops_edited_asset_without_retargeting(self):
+        model = self.window.model
+        self.until(lambda: model._actionable)
+        generation = model._generation
+        box = self.window.character_filter_box
+        index = box.findData(CharacterFilter.UNASSIGNED)
+        self.assertGreaterEqual(index, 0)
+        box.setCurrentIndex(index)
+        self.assertIs(model._query.character, CharacterFilter.ALL)
+        self.assertEqual(model._generation, generation)
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.character is CharacterFilter.UNASSIGNED)
+        self.assertTrue(model.has_active_filters)
+        self.assertEqual(model.rowCount(), 300)
+
+        self.window.gallery.setCurrentIndex(model.index(0))
+        self.until(lambda: self.window._selected_asset() is not None)
+        target = self.window._selected_asset()["asset_id"]
+        editor = MetadataEditor(self.database, target, "Captured target", self.window,
+                                catalog_window=self.window)
+        editor.show()
+        try:
+            panel = editor.entities
+            self.until(lambda: editor.assigned.text().startswith("Assigned tags:"))
+            panel.name.setText("Robin")
+            panel.create_button.click()
+            self.until(lambda: not self.window._mutation_pending and model._actionable and
+                       self.window._selected_asset() is not None and
+                       self.window._selected_asset()["asset_id"] == target and
+                       panel.selected_record() is not None and panel.assign_button.isEnabled())
+            panel.assign_button.click()
+            self.until(lambda: not self.window._mutation_pending and model._actionable and
+                       model.rowCount() == 299 and self.window._metadata_focus_intent is None)
+            assigned = metadata.get_asset_metadata(self.database, target)["entities"]
+            self.assertEqual([row["name"] for row in assigned], ["Robin"])
+            self.assertEqual(model.asset_at(0)["asset_id"], "generated-0001")
+            self.assertFalse(self.window.gallery.currentIndex().isValid())
+            self.assertIsNone(self.window._selected_asset())
+            self.assertEqual(editor.asset_id, target)
+        finally:
+            editor.close()
+
+        box.setCurrentIndex(box.findData(CharacterFilter.ASSIGNED))
+        self.window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.character is CharacterFilter.ASSIGNED)
+        self.assertEqual(model.rowCount(), 1)
+        self.assertEqual(model.asset_at(0)["asset_id"], target)
+        self.window.clear_filters_button.click()
+        self.until(lambda: model._actionable and model._query.character is CharacterFilter.ALL)
+        self.assertFalse(model.has_active_filters)
+        self.assertEqual(model.rowCount(), 300)
+        self.assertEqual(model.asset_at(0)["asset_id"], target)
 
     def test_metadata_write_does_not_restore_focus_over_explicit_apply(self):
         self.until(lambda: self.window.model._actionable)
