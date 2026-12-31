@@ -99,7 +99,7 @@ from prototypes.qt.external_actions import ExternalActionsMixin, ExternalActionW
 from artarchivist import external_actions
 from artarchivist.metadata_name_export import encode_name_export
 from prototypes.qt.metadata_name_export import NameExportWorker
-from artarchivist.gallery_query import (GalleryOrder, GalleryQuery, LookupKind,
+from artarchivist.gallery_query import (CharacterFilter, GalleryOrder, GalleryQuery, LookupKind,
                                        normalize_lookup_text)
 from prototypes.qt.gallery_filters import CatalogGateway, CatalogRequest, CatalogReply, RequestClass
 from prototypes.qt.gallery_operations import OPERATIONS
@@ -210,6 +210,7 @@ class AssetModel(QAbstractListModel):
         self._type_filter: str | None = None
         self._tag_filter: str | None = None
         self._entity_filter: str | None = None
+        self._character_filter = CharacterFilter.ALL
         self._search: str = ""
         self._duplicate_hash: str | None = None
         self._collection_id: str | None = None
@@ -239,6 +240,7 @@ class AssetModel(QAbstractListModel):
     def has_active_filters(self) -> bool:
         return bool(self._filter or self._source_filter or self._type_filter
                     or self._tag_filter or self._entity_filter
+                    or self._character_filter is not CharacterFilter.ALL
                     or self._search or self._duplicate_hash
                     or self._rating_filter.mode != RatingMode.ALL
                     or self._favorite_filter != FavoriteFilter.ALL)
@@ -439,6 +441,7 @@ class AssetModel(QAbstractListModel):
         self._filter, self._source_filter = query.state, query.source_id
         self._type_filter, self._tag_filter = query.media_type, query.tag_id
         self._entity_filter = query.entity_id
+        self._character_filter = query.character
         self._rating_filter, self._favorite_filter = query.rating, query.favorite
         self._search, self._duplicate_hash = query.path_text, query.duplicate_digest
         if query.collection_id is None:
@@ -484,6 +487,7 @@ class AssetModel(QAbstractListModel):
                 state=self._filter, source_id=self._source_filter,
                 media_type=self._type_filter, tag_id=self._tag_filter,
                 entity_id=self._entity_filter, rating=self._rating_filter,
+                character=self._character_filter,
                 favorite=self._favorite_filter, path_text=self._search,
                 duplicate_digest=self._duplicate_hash,
                 collection_id=self._collection_id,
@@ -2957,6 +2961,13 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.clear_filters_button = QPushButton("Clear filters (keep collection)")
         self.clear_filters_button.setObjectName("clearGalleryFilters")
         self.clear_filters_button.clicked.connect(self._clear_gallery_filters)
+        self.character_filter_box = CurationFilterBox()
+        self.character_filter_box.setObjectName("characterAssignmentFilter")
+        self.character_filter_box.setAccessibleName("Character assignment")
+        for label, value in (("All", CharacterFilter.ALL), ("Assigned", CharacterFilter.ASSIGNED),
+                             ("Unassigned", CharacterFilter.UNASSIGNED)):
+            self.character_filter_box.addItem(label, value)
+        self.character_filter_box.currentIndexChanged.connect(self._draft_edited)
         self.gallery_tag_picker = GalleryFilterPicker(self.catalog_client, "tag", self)
         self.gallery_entity_picker = GalleryFilterPicker(self.catalog_client, "entity", self)
         self.gallery_source_picker = GalleryFilterPicker(self.catalog_client, "source", self)
@@ -3054,6 +3065,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             column.addWidget(picker)
             canonical_filters_row.addLayout(column, 1)
         filter_actions_row = QHBoxLayout()
+        filter_actions_row.addWidget(QLabel("Character assignment"))
+        filter_actions_row.addWidget(self.character_filter_box)
         filter_actions_row.addWidget(self.apply_filters_button)
         filter_actions_row.addWidget(self.clear_filters_button)
         filter_actions_row.addStretch()
@@ -3211,6 +3224,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                         self.gallery_tag_picker.more, self.gallery_tag_picker.clear_button,
                         self.gallery_entity_picker.text, self.gallery_entity_picker.browse,
                         self.gallery_entity_picker.more, self.gallery_entity_picker.clear_button,
+                        self.character_filter_box,
                         self.apply_filters_button, self.clear_filters_button,
                         self.collection_box)
         for first, second in zip(filter_order, filter_order[1:]):
@@ -3341,6 +3355,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             media_type=self.type_box.currentData(),
             tag_id=self.gallery_tag_picker.selected_id,
             entity_id=self.gallery_entity_picker.selected_id,
+            character=self.character_filter_box.currentData(),
             rating=self.rating_filter_box.currentData(),
             favorite=self.favorite_filter_box.currentData(),
             path_text=self.search_box.text(),
@@ -3380,7 +3395,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
 
     def _clear_gallery_filters(self):
         for box in (self.filter_box, self.type_box, self.rating_filter_box,
-                    self.favorite_filter_box):
+                    self.favorite_filter_box, self.character_filter_box):
             box.setCurrentIndex(0)
         self.search_box.clear()
         for picker in (self.gallery_source_picker, self.gallery_tag_picker,

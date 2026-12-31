@@ -151,6 +151,13 @@ enumeration. Very large trees still need a future streaming inventory.
 
 ## Tags and entities
 
+To find artwork that still needs character tagging, set **Character assignment**
+to **Unassigned** and choose **Apply filters**. An artist, project or other
+entity alone leaves the artwork in this view. Assigning its first Character
+removes it from these results. **Assigned** shows artwork with at least one
+Character, once per artwork. Both options combine with the other filters and
+use only catalog assignments. **All** removes this restriction.
+
 Choose **Tags and entities…** beside the inspector to create/rename tags and
 Character, Artist, Project, Location, Client or Franchise entities. The manager
 also opens with no selected asset for taxonomy setup; explicit assignment buttons
