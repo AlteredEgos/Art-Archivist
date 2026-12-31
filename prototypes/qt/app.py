@@ -83,6 +83,7 @@ from artarchivist.private_eval import (PrivateSelectionStore, assert_library_loc
 from artarchivist.sources import add_source, list_sources, scan_sources
 from artarchivist.thumbnail import ThumbnailCancelled, ThumbnailLimits, thumbnail_for
 from prototypes.qt.comparison import ComparisonDialog
+from prototypes.qt.character_history import CharacterHistoryDialog, submit_character_group
 from prototypes.qt.source_registration import SourceRegistrationDialog
 from prototypes.qt.identity import APP_ID, app_icon
 from prototypes.qt.preview import FullImageDialog
@@ -2889,7 +2890,7 @@ class GalleryFilterPicker(QWidget):
 
 
 class CharacterPreviewDialog(QDialog):
-    """Read-only assignment effects for a fixed set of gallery targets."""
+    """Explicit preview and additive assignment for a fixed set of gallery targets."""
 
     def __init__(self, window, targets):
         super().__init__(window)
@@ -2898,13 +2899,15 @@ class CharacterPreviewDialog(QDialog):
         self.resize(780, 560)
         self._window = window
         self._token = window.model._token
+        self._plan = None
+        self._submitted = False
         self._targets = targets
         self._epoch = 0
         self._captured = "\n".join(
             f"{i}. ID {target.asset_id!r} · revision {target.revision}"
             for i, target in enumerate(targets, 1))
         layout = QVBoxLayout(self)
-        note = QLabel(f"Preview only · {len(targets)} captured. No changes will be saved. "
+        note = QLabel(f"{len(targets)} captured. Only Apply adds credits to the catalog. "
                       "Reopen to use a different selection.")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -2924,6 +2927,10 @@ class CharacterPreviewDialog(QDialog):
         self.effects.setReadOnly(True)
         self.effects.setAccessibleName("Captured artworks and character assignment effects")
         layout.addWidget(self.effects, 1)
+        self.apply_button = QPushButton("Apply character assignment to captured artworks")
+        self.apply_button.setEnabled(False)
+        self.apply_button.clicked.connect(self.apply)
+        layout.addWidget(self.apply_button)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -2934,16 +2941,22 @@ class CharacterPreviewDialog(QDialog):
         window.model.actionabilityChanged.connect(self._view_changed)
 
     def _view_changed(self, ready):
-        if not ready:
+        if not ready and not self._submitted:
+            self._discard_plan()
             self._epoch += 1
             self.picker.setEnabled(False)
             self.preview_button.setEnabled(False)
             self.effects.clear()
             self.feedback.setText("Gallery changed. Close and reopen for a fresh preview.")
 
+    def _discard_plan(self):
+        self._plan = None
+        self.apply_button.setEnabled(False)
+
     def _choice_changed(self):
         if not self.picker.isEnabled():
             return
+        self._discard_plan()
         self._epoch += 1
         self.effects.setPlainText(self._captured)
         chosen = self.picker.selected_id is not None
@@ -2958,6 +2971,7 @@ class CharacterPreviewDialog(QDialog):
                 not model._actionable or self._token != model._token or window._mutation_pending):
             return
         self._epoch += 1
+        self._discard_plan()
         epoch = self._epoch
         character_id = self.picker.selected_id
         self.preview_button.setEnabled(False)
@@ -2978,7 +2992,8 @@ class CharacterPreviewDialog(QDialog):
             result = reply.value
             if (reply.file_identity != self._token.file_identity or
                     reply.data_version != self._token.data_version or
-                    result.character_id != character_id or
+                    result.file_identity != self._token.file_identity or
+                    result.query != self._token.query or result.character_id != character_id or
                     tuple(effect.target for effect in result.effects) != self._targets):
                 self.feedback.setText("Preview unavailable. The captured selection could not be verified.")
                 return
@@ -2998,6 +3013,10 @@ class CharacterPreviewDialog(QDialog):
                 lines.append("")
             self.effects.setPlainText("\n".join(lines))
 
+            if result.changed_count:
+                self._plan = result
+                self.apply_button.setEnabled(True)
+
         _, reason = window.catalog_client.submit(
             RequestClass.TAXONOMY, "character_preview",
             (self._token.query, self._token, model._reader_incarnation, self._token.generation,
@@ -3005,6 +3024,20 @@ class CharacterPreviewDialog(QDialog):
         if reason:
             self.preview_button.setEnabled(True)
             self.feedback.setText(f"Preview unavailable. {reason}")
+
+    def apply(self):
+        window = self._window
+        plan = self._plan
+        if (self._submitted or plan is None or not self.isVisible() or not self.apply_button.isEnabled()
+                or not window.model._actionable or self._token != window.model._token
+                or window._mutation_pending or self.picker.selected_id != plan.character_id):
+            return
+        self._submitted = True
+        self._epoch += 1
+        self._discard_plan()
+        self.picker.setEnabled(False)
+        self.preview_button.setEnabled(False)
+        submit_character_group(window, self, str(uuid.uuid4()), preview=plan)
 
 
 _FAILED_STARTUP_WINDOWS = []
@@ -3437,6 +3470,10 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.character_preview_button.clicked.connect(self.preview_character_assignment)
         self.character_preview_dialog = None
         side_layout.addWidget(self.character_preview_button)
+        self.character_history_dialog = None
+        self.character_history_button = QPushButton("Character assignment history and undo…")
+        self.character_history_button.clicked.connect(self.open_character_history)
+        side_layout.addWidget(self.character_history_button)
         self.bulk_curation_button = QPushButton("Bulk rating and favorite…")
         self.bulk_curation_button.setObjectName("editBulkCuration")
         self.bulk_curation_button.setAccessibleName("Edit captured selected ratings and favorites")
@@ -3553,13 +3590,15 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 self.detail.setPlainText("Updating catalog view…")
             for name in ("inspect_button", "cached_button", "curation_button",
                          "compare_button", "bulk_curation_button", "character_preview_button", "metadata_button",
-                         "curate_button", "group_history_button"):
+                         "curate_button", "group_history_button", "character_history_button"):
                 control = getattr(self, name, None)
                 if control is not None:
                     control.setEnabled(False)
         else:
             if hasattr(self, "metadata_button"):
                 self.metadata_button.setEnabled(not self.gallery.currentIndex().isValid())
+            if hasattr(self, "character_history_button"):
+                self.character_history_button.setEnabled(True)
             if hasattr(self, "group_history_button"):
                 self.group_history_button.setEnabled(True)
             self._show_detail(self.gallery.currentIndex())
@@ -3916,7 +3955,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 callback(CatalogReply(-1, RequestClass.MUTATION, self.model._generation,
                                       "refused", message=reason))
             return False
-        bulk_mutation = name in ("apply_curation_batch", "undo_curation_batch")
+        bulk_mutation = name in ("apply_curation_batch", "undo_curation_batch",
+                                 "apply_character_batch", "undo_character_batch")
         bulk_selection = self._capture_bulk_selection() if bulk_mutation else None
         if bulk_mutation and bulk_selection is None:
             intent = self._bulk_restore_intent
@@ -4012,6 +4052,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             self._bulk_restore_dispose()
         self._pending_bulk_restore = None
         self._bulk_restore_intent = None
+        if self.character_history_dialog is not None and qt_is_valid(self.character_history_dialog):
+            self.character_history_dialog.close()
         if self.character_preview_dialog is not None and qt_is_valid(self.character_preview_dialog):
             self.character_preview_dialog.close()
         if self.bulk_curation_dialog is not None:
@@ -4717,6 +4759,15 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             self.character_preview_dialog.close()
         self.character_preview_dialog = CharacterPreviewDialog(self, targets)
         self.character_preview_dialog.show()
+
+    def open_character_history(self):
+        if self._closing or self._mutation_pending or not self.model._actionable:
+            return
+        if self.character_history_dialog is not None and qt_is_valid(self.character_history_dialog):
+            self.character_history_dialog.close()
+        self.character_history_dialog = CharacterHistoryDialog(self)
+        self.character_history_dialog.show()
+        self.character_history_dialog.load()
 
     def _open_bulk_dialog(self, targets, *, history_only=False):
         if self.bulk_curation_dialog is not None:

@@ -58,7 +58,7 @@ The existing thumbnail/cache behavior remains available.
 ## Open an older library
 
 The launcher and direct `--catalog` path open supported existing catalogs in
-existing-only mode. Valid v1/v2/v3/v4/v5 libraries are upgraded to v6 before a gallery,
+existing-only mode. Valid v1–v7 libraries are upgraded to v8 before a gallery,
 model, or scanner/thumbnail worker is constructed. Missing, unversioned, unknown,
 and future-version catalogs are refused without being created or rewritten.
 An existing gallery must close successfully first; a refused close aborts the
@@ -71,7 +71,7 @@ after quiescence succeeds. The backend reserves the SQLite writer and verifies
 a consistent original-version backup before mutation, then upgrades atomically.
 After a real upgrade, the UI shows the verified backup's exact local path. If
 an upgrade fails after backup, the failure message also shows the retained
-backup. Current v6 opening does not create a new backup. Backup catalogs contain
+backup. Current v8 opening does not create a new backup. Backup catalogs contain
 private library records; keep them with the local library. Full migration and
 normalization contracts are in [metadata-design.md](metadata-design.md).
 Metadata was introduced in v3; the v4 upgrade preserves it and adds separate
@@ -79,19 +79,26 @@ Metadata was introduced in v3; the v4 upgrade preserves it and adds separate
 [ratings/favorites and scoped catalog undo](ratings-favorites-guide.md), with
 revision triggers covering existing metadata edits as well. The v6 upgrade adds
 separate durable [bulk rating/favorite group history](bulk-curation-guide.md) and
-preserves v5 single-edit history.
+preserves v5 single-edit history. Schema 7 adds a stable library ID. Schema 8
+preserves that ID and adds a separate Character assignment journal.
+Metadata backups now use package version 3 with schema 8. Recovery still
+accepts version 1 with schema 6 and version 2 with schema 7. Restore upgrades
+the isolated destination, preserves existing library IDs and leaves original
+access on hold. A schema 6 restore receives a new ID.
 
 ## Current scope and validation
 
 This editor supports one captured asset at a time and loads the taxonomy lists
-synchronously. Large taxonomy browsing, batch metadata editing, taxonomy deletion,
+through the catalog worker. The gallery separately supports
+[bulk Character assignment](../prototypes/qt/README.md#captured-bulk-curation).
+Other bulk metadata edits, taxonomy deletion,
 groups/rules, automatic ancestor assignment, canonical-tag emission, Character
 reference/recognition fields, query-language search, and sidecar
 synchronization are outside this increment.
 Manual collections use separate gallery controls described in the
 [collection guide](collections-guide.md).
 
-Tauri remains the comparison reader. Its current reader contract covers v2/v3/v4/v5/v6 catalogs and retains its
+Tauri remains the comparison reader. Its current reader contract covers v2–v8 catalogs and retains its
 asset count/page/review behavior, and refuses unknown/future versions and missing
 files. It does not provide metadata editing controls or migrate catalogs.
 
@@ -109,7 +116,7 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s prototypes/qt/tests -v
 [Task 11](tasks/11-collections-ui.md) records the historical v2/v3/v4 reader
 fixtures and release verification: disjoint pages, filters and review updates
 preserved ID/path/hash, with missing/future refusal. The current Python initializer
-produces a full v6 catalog for the hosted Tauri release fixture. The v6 reader
+produces a full v8 catalog for the hosted Tauri release fixture. The v6 reader
 change belongs to [Task 26](tasks/26-bulk-curation-implementation.md). The historical v5 reader
 change belongs to [Task 23](tasks/23-ratings-favorites-implementation.md), with
 verification tracked by [Task 24](tasks/24-ratings-favorites-acceptance.md) and the

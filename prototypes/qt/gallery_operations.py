@@ -53,6 +53,8 @@ _READ_SERVICES = {
     "list_curation_edits": (curation, "list_curation_edits"),
     "capture_curation": (curation, "capture_curation"),
     "preview_curation_batch": (curation, "preview_curation_batch"),
+    "list_character_batches": (metadata, "list_character_batches"),
+    "get_character_batch": (metadata, "get_character_batch"),
     "list_curation_batches": (curation, "list_curation_batches"),
     "get_curation_batch": (curation, "get_curation_batch"),
 }
@@ -80,6 +82,8 @@ _WRITE_SERVICES = {
     "unassign_entity": (metadata, "unassign_entity"),
     "set_curation": (curation, "set_curation"),
     "undo_curation": (curation, "undo_curation"),
+    "apply_character_batch": (metadata, "apply_character_batch"),
+    "undo_character_batch": (metadata, "undo_character_batch"),
     "apply_curation_batch": (curation, "apply_curation_batch"),
     "undo_curation_batch": (curation, "undo_curation_batch"),
 }

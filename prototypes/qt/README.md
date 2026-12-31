@@ -358,8 +358,11 @@ selection count and focused single-action target.
 order. Find an existing Character by name or alias prefix, or use **Browse**.
 Choose a suggestion and select **Preview assignment**. Review which artworks
 would gain the Character and which already have it. Each entry includes the
-catalog path, ID, revision and current entity credits. This preview is read-only.
-It cannot apply changes or open originals.
+catalog path, ID, revision and current entity credits. Previewing makes no changes.
+**Apply character assignment to captured artworks** adds missing credits in
+one catalog transaction. It leaves existing credits alone and stays disabled
+if every artwork already has this Character. No original or sidecar is opened
+by the assignment or undo operation.
 
 Changing the selection leaves the captured list intact. Reopen to capture a
 different selection or after the gallery refreshes. If any target or credit
@@ -367,8 +370,16 @@ cannot be verified, the whole preview is refused. For more than 64 credits on
 one artwork, 1,024 credits total or 512 KiB of text, the preview also refuses
 the group instead of showing partial results.
 
-**Bulk rating and favorite…**
-captures up to 256 displayed IDs/revisions; Keep/clear/set choices require an
+**Character assignment history and undo…** works without a selection, even
+after restarting. Choose one of the 50 most recent groups. Inspect all members,
+including any outside the current filter, then choose **Undo entire displayed
+character assignment**. Undo removes only the links the group added. Apply
+and Undo both recheck the whole group, including unchanged members. An
+intervening edit can block the entire operation even if the prior value was
+restored. Reopen and inspect the latest state after a conflict or uncertain
+result. Completed groups cannot be undone twice.
+
+**Bulk rating and favorite…** captures up to 256 displayed IDs/revisions; Keep/clear/set choices require an
 effects preview before atomic apply. Selection/filter changes never retarget it.
 Recent group history persists across reopening and exposes explicit whole-group
 undo with all-member revision checks. See the [bulk curation guide](../../docs/bulk-curation-guide.md)

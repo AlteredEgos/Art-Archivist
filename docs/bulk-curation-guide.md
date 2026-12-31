@@ -66,7 +66,9 @@ edits into a general undo stack and provides no redo.
 Revisions reflect changes observed in the catalog. An external source-file
 change not yet scanned does not advance them. Catalog undo never hashes, writes,
 deletes or restores source files. Offline source health alone is not a content
-revision. Bulk tags/entities, rich metadata, imported-field synchronization,
+revision. [Character assignment](../prototypes/qt/README.md#captured-bulk-curation)
+has its own additive workflow and history. Other bulk tags/entities, rich
+metadata, imported-field synchronization,
 source mutations and filesystem undo remain later work.
 
 ## Schema and verification
@@ -76,8 +78,7 @@ single-edit journal and revision triggers. The existing initializer upgrades
 supported v1–v5 catalogs only after verifying a consistent original-version
 backup. Genuine v5 ratings/favorites, revisions and single-edit rows are retained;
 asset IDs, sources/provenance, taxonomy and collection order are preserved.
-Failure rolls back the complete upgrade and retains the verified backup. Current
-v6 catalogs require no new migration backup. Backup catalogs contain private
+Failure rolls back the complete upgrade and retains the verified backup. Opening a v6 catalog today requires a backed-up upgrade to v8. Backup catalogs contain private
 library metadata and belong with the local library.
 
 The Qt flow and Python API provide bulk editing/undo. Tauri remains the comparison
