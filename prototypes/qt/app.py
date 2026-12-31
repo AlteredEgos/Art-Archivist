@@ -2444,6 +2444,7 @@ class GalleryView(QListView):
         self.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.setAcceptDrops(True)
         self.setAccessibleName("Asset gallery")
+        self._jump_target = None
         self._resize_anchor = None
         self._resize_restore_active = False
         self._resize_anchor_attempts = 0
@@ -2476,6 +2477,7 @@ class GalleryView(QListView):
         return None
 
     def resizeEvent(self, event):  # noqa: N802 - Qt API
+        self._jump_target = None
         # A batched IconMode reflow temporarily shrinks the scroll range. Save
         # the old top item before Qt changes geometry, including across a drag.
         if (event.oldSize().width() > 0 and event.oldSize().width() != event.size().width()
@@ -2519,7 +2521,35 @@ class GalleryView(QListView):
 
     def scrollTo(self, index, hint=QListView.ScrollHint.EnsureVisible):  # noqa: N802 - Qt API
         self._cancel_resize_anchor()
+        self._jump_target = None
         super().scrollTo(index, hint)
+        delegate = self.itemDelegate()
+        if (index.isValid() and index.model() is self.model()
+                and isinstance(self.model(), AssetModel) and not self._resize_restore_active
+                and isinstance(delegate, AssetDelegate) and delegate.thumbnails is not None):
+            self._jump_target = QPersistentModelIndex(index)
+            self.viewport().update()
+
+    def scrollContentsBy(self, dx, dy):  # noqa: N802 - Qt API
+        self._jump_target = None
+        super().scrollContentsBy(dx, dy)
+
+    def paintEvent(self, event):  # noqa: N802 - Qt API
+        # Admit the explicit destination before paint order queues its neighbors.
+        # A missing page gets the usual placeholder and a later paint on arrival.
+        target = self._jump_target
+        if target is not None:
+            self._jump_target = None
+            delegate = self.itemDelegate()
+            if (target.isValid() and target.model() is self.model()
+                    and isinstance(delegate, AssetDelegate) and delegate.thumbnails is not None
+                    and self.viewport().rect().intersects(self.visualRect(target))):
+                asset = self.model().loaded_asset_at(target.row(), request_missing=False)
+                if asset is None:
+                    self._jump_target = target
+                elif asset.get("targetable") and asset["media_type"].startswith("image/"):
+                    delegate.thumbnails.lookup(asset, min(256, max(32, delegate.cell_size)))
+        super().paintEvent(event)
 
     def mousePressEvent(self, event):  # noqa: N802 - Qt API
         self._cancel_resize_anchor()
