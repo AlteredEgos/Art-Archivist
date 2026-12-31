@@ -2444,6 +2444,7 @@ class GalleryView(QListView):
         self.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.setAcceptDrops(True)
         self.setAccessibleName("Asset gallery")
+        self._jump_target = None
         self._resize_anchor = None
         self._resize_restore_active = False
         self._resize_anchor_attempts = 0
@@ -2476,6 +2477,7 @@ class GalleryView(QListView):
         return None
 
     def resizeEvent(self, event):  # noqa: N802 - Qt API
+        self._jump_target = None
         # A batched IconMode reflow temporarily shrinks the scroll range. Save
         # the old top item before Qt changes geometry, including across a drag.
         if (event.oldSize().width() > 0 and event.oldSize().width() != event.size().width()
@@ -2519,7 +2521,35 @@ class GalleryView(QListView):
 
     def scrollTo(self, index, hint=QListView.ScrollHint.EnsureVisible):  # noqa: N802 - Qt API
         self._cancel_resize_anchor()
+        self._jump_target = None
         super().scrollTo(index, hint)
+        delegate = self.itemDelegate()
+        if (index.isValid() and index.model() is self.model()
+                and isinstance(self.model(), AssetModel) and not self._resize_restore_active
+                and isinstance(delegate, AssetDelegate) and delegate.thumbnails is not None):
+            self._jump_target = QPersistentModelIndex(index)
+            self.viewport().update()
+
+    def scrollContentsBy(self, dx, dy):  # noqa: N802 - Qt API
+        self._jump_target = None
+        super().scrollContentsBy(dx, dy)
+
+    def paintEvent(self, event):  # noqa: N802 - Qt API
+        # Admit the explicit destination before paint order queues its neighbors.
+        # A missing page gets the usual placeholder and a later paint on arrival.
+        target = self._jump_target
+        if target is not None:
+            self._jump_target = None
+            delegate = self.itemDelegate()
+            if (target.isValid() and target.model() is self.model()
+                    and isinstance(delegate, AssetDelegate) and delegate.thumbnails is not None
+                    and self.viewport().rect().intersects(self.visualRect(target))):
+                asset = self.model().loaded_asset_at(target.row(), request_missing=False)
+                if asset is None:
+                    self._jump_target = target
+                elif asset.get("targetable") and asset["media_type"].startswith("image/"):
+                    delegate.thumbnails.lookup(asset, min(256, max(32, delegate.cell_size)))
+        super().paintEvent(event)
 
     def mousePressEvent(self, event):  # noqa: N802 - Qt API
         self._cancel_resize_anchor()
@@ -3103,6 +3133,9 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._closing = False
         self._thumbnail_close_pending = False
         self._gateway_close_pending = False
+        self._close_retry = QTimer(self)
+        self._close_retry.setSingleShot(True)
+        self._close_retry.timeout.connect(self.close)
         self._recovery_close_pending = False
         self._background_close_pending = False
         self._startup_validated = False
@@ -4098,8 +4131,9 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         if not self.catalog_client.gateway.close_complete:
             if not self._gateway_close_pending:
                 self._gateway_close_pending = True
-                self.catalog_client.gateway.finished.connect(lambda: QTimer.singleShot(0, self.close))
-            QTimer.singleShot(100, self.close)
+                self.catalog_client.gateway.finished.connect(
+                    self._resume_gateway_close, Qt.ConnectionType.QueuedConnection)
+            self._close_retry.start(100)
             self.statusBar().showMessage("Finishing catalog work before closing…")
             event.ignore()
             return
@@ -4110,14 +4144,22 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 remaining = 1
             if remaining:
                 self.statusBar().showMessage("Owned helper cleanup is incomplete; library ownership retained.")
-                QTimer.singleShot(100, self.close)
+                self._close_retry.start(100)
                 event.ignore()
                 return
+        # Manual or signal-driven close can win the race with the fallback.
+        # Never call close again on a released or destroyed window.
+        self._close_retry.stop()
+        self._gateway_close_pending = False
         self.model.close()
         super().closeEvent(event)
         if event.isAccepted() and self._admission_owner is not None:
             self._admission_owner.release_coordinator()
             self._admission_owner = None
+
+    def _resume_gateway_close(self):
+        if self._gateway_close_pending and self._close_retry.isActive():
+            self.close()
 
     def _retry_recovery_close(self):
         self._recovery_close_pending = False

@@ -394,6 +394,28 @@ class GalleryUsabilityTests(unittest.TestCase):
         self.assertIsNone(window._admission_owner)
         self.assertEqual(owner.references, 1)
 
+    def test_accepted_close_cancels_pending_retry_and_late_gateway_wakeup(self):
+        window, _asset, _source = self.asset()
+        gateway = window.catalog_client.gateway
+        owner = window._admission_owner
+        # Force the pending branch even on a gateway that can stop immediately.
+        with patch.object(gateway, "request_close"):
+            self.assertFalse(window.close())
+            self.assertTrue(window._gateway_close_pending)
+        with patch.object(owner, "reap_owned_processes", return_value=1):
+            gateway.request_close()
+            self.assertTrue(self.spin(lambda: gateway.close_complete))
+            self.assertFalse(window.close())
+            self.assertTrue(window._close_retry.isActive())
+            self.assertIs(window._admission_owner, owner)
+        self.assertTrue(window.close())
+        self.assertIsNone(window._admission_owner)
+        self.assertFalse(window._gateway_close_pending)
+        self.assertFalse(window._close_retry.isActive())
+        with patch.object(window, "close") as close:
+            window._resume_gateway_close()
+            close.assert_not_called()
+
     def test_thumbnail_decoder_start_failure_is_visible(self):
         _window, asset, _source = self.asset()
         worker = ThumbnailWorker(self.db, self.root / "error-cache")

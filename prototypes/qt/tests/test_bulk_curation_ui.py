@@ -16,7 +16,7 @@ from artarchivist.gallery_query import CharacterFilter
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow
 from prototypes.qt.tests.gallery_wait import (
-    close_window_and_wait,
+    dispose_window_and_wait,
     close_windows_and_cleanup,
     wait_for_asset_at,
     wait_for_generation_after,
@@ -226,7 +226,7 @@ class BulkCurationUITests(unittest.TestCase):
         with catalog.connect(self.db) as db:
             self.assertEqual(set(map(tuple, db.execute("SELECT * FROM asset_entities"))),
                              before | {('alpha', character)})
-        close_window_and_wait(self.window, self.app)
+        dispose_window_and_wait(self.window, self.app)
         self.windows.clear()
         self.window = GalleryWindow(self.db)
         self.windows.append(self.window)
