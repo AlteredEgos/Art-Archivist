@@ -2895,6 +2895,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._bulk_restore_dispose = None
         self._detail_ready_key = None
         self._draft_epoch = 0
+        self._filter_feedback_tracks_count = False
         self._draft_duplicate_digest = None
         self._duplicate_draft_touched = False
         self._pending_filter = None
@@ -3320,6 +3321,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             return
         ready = self.model._actionable and not self._mutation_pending
         if not ready:
+            if self._filter_feedback_tracks_count:
+                self.filter_feedback.setText("Waiting for a fresh gallery count…")
             self._invalidate_detail()
             if hasattr(self, "detail"):
                 self.detail.setPlainText("Updating catalog view…")
@@ -3345,8 +3348,15 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
     def _catalog_failed(self, message: str):
         if not self._closing:
             self._invalidate_detail()
+            if self._filter_feedback_tracks_count and not self.model._actionable:
+                self.filter_feedback.setText("Matching count unavailable.")
             self.statusBar().showMessage(f"Catalog unavailable: {message}")
             self.detail.setPlainText(f"Catalog unavailable: {message}")
+
+    def _filter_notice(self, message: str):
+        # Keep drafts, refusals and errors visible across background refreshes.
+        self._filter_feedback_tracks_count = False
+        self.filter_feedback.setText(message)
 
     def _gallery_published(self, generation: int):
         if self._closing:
@@ -3354,25 +3364,29 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         if (self._bulk_restore_intent is not None and
                 self._bulk_restore_intent[2] != generation):
             self._bulk_restore_intent = None
-        self.statusBar().showMessage(
-            self.model.last_filter_error or f"{self.model.rowCount():,} matching assets")
+        count = self.model.rowCount()
+        matches = "1 matching asset" if count == 1 else f"{count:,} matching assets"
+        self.statusBar().showMessage(self.model.last_filter_error or matches)
         self._update_selection_controls()
         pending_filter = self._pending_filter
         if pending_filter is not None and self.model._query == pending_filter[1]:
             self._pending_filter = None
             self._last_filter_refusal = None
             if self._draft_epoch != pending_filter[2]:
-                self.filter_feedback.setText("Captured filter draft applied; newer edits remain unapplied.")
-            elif self.model.rowCount() == 0 and self.model._query == GalleryQuery():
-                self.filter_feedback.setText("Library is empty.")
-            elif self.model.rowCount() == 0:
-                self.filter_feedback.setText("Applied filters: 0 matching assets.")
+                self._filter_notice("Captured filter draft applied; newer edits remain unapplied.")
             else:
-                self.filter_feedback.setText(f"Applied: {self.model.rowCount():,} matching assets.")
+                self._filter_feedback_tracks_count = True
         elif pending_filter is not None and self._last_filter_refusal is not None:
             self._pending_filter = None
-            self.filter_feedback.setText(
+            self._filter_notice(
                 f"Filter refused: {self._last_filter_refusal}. Previous view refreshed; draft retained.")
+        if self._filter_feedback_tracks_count and not self.model.last_filter_error:
+            if count == 0 and self.model._query == GalleryQuery():
+                self.filter_feedback.setText("Library is empty.")
+            elif count == 0:
+                self.filter_feedback.setText(f"Applied filters: {matches}.")
+            else:
+                self.filter_feedback.setText(f"Applied: {matches}.")
         pending = self._pending_restore
         self._pending_restore = None
         if (pending is not None and pending[0] == generation and
@@ -3386,26 +3400,26 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
     def _filter_restored(self, _query):
         self._pending_filter = None
         self._last_filter_refusal = self.model.last_filter_error
-        self.filter_feedback.setText(
+        self._filter_notice(
             f"Filter refused: {self.model.last_filter_error}. Previous view refreshed; draft retained.")
         self._update_action_controls()
 
     def _filter_load_failed(self, reason):
         if hasattr(self, "filter_feedback") and self._pending_filter is not None:
             self._last_filter_refusal = reason
-            self.filter_feedback.setText(f"Filter read failed: {reason}. Draft retained; prior view is reloading.")
+            self._filter_notice(f"Filter read failed: {reason}. Draft retained; prior view is reloading.")
 
     def _picker_catalog_invalidated(self, status, message):
         if not self._closing:
             self._metadata_focus_intent = None
             self.model._invalidate_changed_view(status, message)
-            self.filter_feedback.setText(f"Catalog unavailable for picker: {message}")
+            self._filter_notice(f"Catalog unavailable for picker: {message}")
 
     def _draft_edited(self, *_args):
         if not hasattr(self, "filter_feedback"):
             return
         self._draft_epoch += 1
-        self.filter_feedback.setText("Draft changed. Apply filters to update the gallery.")
+        self._filter_notice("Draft changed. Apply filters to update the gallery.")
 
     def _candidate_from_draft(self):
         for label, picker in (("tag", self.gallery_tag_picker),
@@ -3437,7 +3451,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         try:
             candidate = self._candidate_from_draft()
         except ValueError as exc:
-            self.filter_feedback.setText(f"Filter not applied: {exc}")
+            self._filter_notice(f"Filter not applied: {exc}")
             self.statusBar().showMessage(str(exc))
             return
         self._selection_epoch += 1
@@ -3453,7 +3467,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._last_filter_refusal = None
         reason = self.model.apply_query(candidate, defer_until_write=self._mutation_pending)
         self._pending_filter = (self.model._generation, candidate, self._draft_epoch)
-        self.filter_feedback.setText(
+        self._filter_notice(
             f"Catalog busy: {reason}. Captured draft awaits a fresh view."
             if reason else "Applying captured filter draft…")
         self._update_action_controls()
@@ -4727,7 +4741,6 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         asset = self._loaded_focused_asset()
         self.model.set_collection(self.collection_box.currentData())
         self._restore_after_publish(asset["asset_id"] if asset else None)
-        self.statusBar().showMessage(f"{self.model.rowCount():,} matching assets")
 
     def _refresh_collection_view(self, asset_id: str | None = None):
         if self._closing:
@@ -5028,7 +5041,6 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             f"{'Scan source again to resume' if result['canceled'] else 'Use Scan source to rescan'}; "
             "no continuous watcher is running."
         )
-        self.statusBar().showMessage(f"{self.model.rowCount():,} matching assets")
 
     def _scan_failed(self, error: str):
         if self._closing:
@@ -5059,7 +5071,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._draft_duplicate_digest = item.data(Qt.ItemDataRole.UserRole)
         self._duplicate_draft_touched = True
         self._draft_edited()
-        self.filter_feedback.setText("Exact duplicate digest selected in draft. Apply to filter the gallery.")
+        self._filter_notice("Exact duplicate digest selected in draft. Apply to filter the gallery.")
 
     def _clear_duplicate_draft(self):
         self._draft_duplicate_digest = None
