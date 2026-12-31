@@ -20,6 +20,19 @@ Location, Client, and Franchise. Each type has its own canonical-name/alias
 namespace. Creation and rename work the same way as tags; a record's type stays
 fixed. The same name can be used for a Character and an Artist.
 
+Use **Find entity by name or alias** to narrow the selected type's list.
+Enter any part of a name or alias. For example, searching for `light` finds
+Mira if one of her aliases is Harbor Light. Results show canonical names.
+Press **Down** or **Enter** to focus a result, then check its aliases before
+choosing **Assign selected entity**. Searching and pressing Enter never
+assign anything.
+
+The search stays in place when you switch types. If a search hides the
+selected record, choose a result before editing or assigning it. Clearing
+the search shows the full list. Creating an entity clears the search and
+selects the new record unless you changed the search, type or selection
+while it was being saved.
+
 For either taxonomy, select a record, enter an alias, and choose **Add alias**.
 Select an existing alias to enable **Remove selected alias**. The canonical name
 and aliases identify the same record. Renaming does not create an alias from the
