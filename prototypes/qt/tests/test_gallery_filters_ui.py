@@ -2222,6 +2222,8 @@ class GalleryFilterWindowTests(unittest.TestCase):
         gallery.reviewRequested.connect(requests.append)
         modifiers = Qt.KeyboardModifier
         for modifier in (modifiers.ControlModifier, modifiers.AltModifier, modifiers.MetaModifier,
+                         modifiers.ControlModifier | modifiers.KeypadModifier,
+                         modifiers.GroupSwitchModifier | modifiers.ShiftModifier,
                          modifiers.GroupSwitchModifier, modifiers.NoModifier):
             repeat = modifier == modifiers.NoModifier
             with self.subTest(modifier=modifier, repeat=repeat):
@@ -2245,7 +2247,8 @@ class GalleryFilterWindowTests(unittest.TestCase):
         for modifier, key, text, state in (
                 (modifiers.NoModifier, Qt.Key.Key_3, "3", "reviewed"),
                 (modifiers.KeypadModifier, Qt.Key.Key_4, "4", "organized"),
-                (modifiers.ShiftModifier, Qt.Key.Key_2, "2", "needs_review")):
+                (modifiers.ShiftModifier, Qt.Key.Key_2, "2", "needs_review"),
+                (modifiers.KeypadModifier | modifiers.ShiftModifier, Qt.Key.Key_5, "5", "ignored")):
             with self.subTest(modifier=modifier):
                 asset = self._focus_review_card()
                 self.app.sendEvent(self.window.gallery, QKeyEvent(

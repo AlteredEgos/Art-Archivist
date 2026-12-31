@@ -2588,8 +2588,11 @@ class GalleryView(QListView):
         # Use the typed digit so layouts that need Shift still work. A command
         # chord can also have printable text and must never edit the catalog.
         text = event.text()
-        allowed = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.KeypadModifier
-        if len(text) == 1 and text in "123456" and not (event.modifiers() & ~allowed):
+        # Inverting the flag mask can lose GroupSwitch on signed bindings.
+        keys = Qt.KeyboardModifier
+        allowed = (keys.NoModifier, keys.ShiftModifier, keys.KeypadModifier,
+                   keys.ShiftModifier | keys.KeypadModifier)
+        if len(text) == 1 and text in "123456" and event.modifiers() in allowed:
             if not event.isAutoRepeat():
                 self.reviewRequested.emit(REVIEW_STATES[int(text) - 1])
             event.accept()
