@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import builtins
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -23,7 +24,8 @@ from PySide6.QtWidgets import QApplication, QListWidgetItem, QMessageBox
 from artarchivist.catalog import connect, index_file, initialize
 from artarchivist.sources import add_source
 from artarchivist import collections as collection_api, curation, metadata
-from artarchivist.gallery_query import CharacterFilter, GalleryOrder, GalleryPage, GalleryQuery
+from artarchivist.gallery_query import (DETAIL_LIST_SIZE, CharacterFilter, GalleryOrder,
+                                       GalleryPage, GalleryQuery)
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow, MetadataEditor
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt import gallery_operations
@@ -148,6 +150,99 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertEqual(model.rowCount(), 4)
         self.assertEqual([model.asset_at(i)["asset_id"] for i in range(4)],
                          ["generated-0002", "generated-0003", "generated-0001", "generated-0000"])
+
+    def test_character_summary_uses_canonical_names_and_preserves_detail_json(self):
+        window = self.window
+        self.until(lambda: window.model._actionable)
+        summary = window.character_summary
+        self.assertEqual(summary.textFormat(), Qt.TextFormat.PlainText)
+        self.assertEqual(summary.text(), "")
+        for kind, name in (("Character", "Zen"), ("Artist", "Ada"), ("Character", "Mira")):
+            entity = metadata.create_entity(self.database, kind, name)["entity_id"]
+            metadata.assign_entity(self.database, "generated-0000", entity)
+            if kind == "Artist":
+                metadata.assign_entity(self.database, "generated-0001", entity)
+            if name == "Zen":
+                metadata.add_entity_alias(self.database, entity, "Aardvark")
+        window.apply_filters_button.click()
+        self.until(lambda: window.model._actionable)
+        window.gallery.setCurrentIndex(window.model.index(0))
+        self.until(lambda: window._selected_asset() is not None)
+        self.assertEqual(summary.text(), "Characters: Mira, Zen")
+        entities = json.loads(window.detail.toPlainText())["metadata"]["entities"]
+        self.assertEqual([item["name"] for item in entities], ["Ada", "Mira", "Zen"])
+        self.assertEqual(entities[-1]["aliases"], ["Aardvark"])
+
+        window.gallery.setCurrentIndex(window.model.index(1))
+        self.assertEqual(summary.text(), "")
+        self.until(lambda: window._selected_asset() is not None and
+                   window._selected_asset()["asset_id"] == "generated-0001")
+        self.assertEqual(summary.text(), "Characters: None assigned")
+        window.apply_filters_button.click()
+        self.assertEqual(summary.text(), "")
+        self.until(lambda: window.model._actionable)
+        self.assertFalse(window.gallery.currentIndex().isValid())
+        self.assertEqual(summary.text(), "")
+
+    def test_character_summary_bounds_names_and_marks_truncated_assignments_unknown(self):
+        window = self.window
+        self.until(lambda: window.model._actionable)
+        long_name = "A" * 60
+        for name in ("Zen", "Mira", "Fern", "Birch", long_name):
+            entity = metadata.create_entity(self.database, "Character", name)["entity_id"]
+            metadata.assign_entity(self.database, "generated-0000", entity)
+        # Hide a real Character beyond the bounded detail page of Artists.
+        with connect(self.database) as db:
+            db.executemany("INSERT INTO entities(entity_id,entity_type,name,normalized_name) "
+                           "VALUES(?,'Artist',?,?)",
+                           [(f"artist-{i}", f"Artist {i}", f"artist {i}")
+                            for i in range(DETAIL_LIST_SIZE)])
+            db.executemany("INSERT INTO asset_entities(asset_id,entity_id) "
+                           "VALUES('generated-0001',?)",
+                           [(f"artist-{i}",) for i in range(DETAIL_LIST_SIZE)])
+        hidden = metadata.create_entity(self.database, "Character", "Willow")["entity_id"]
+        metadata.assign_entity(self.database, "generated-0001", hidden)
+        window.apply_filters_button.click()
+        self.until(lambda: window.model._actionable)
+        window.gallery.setCurrentIndex(window.model.index(0))
+        self.until(lambda: window._selected_asset() is not None)
+        self.assertEqual(window.character_summary.text(),
+                         "Characters: " + "A" * 47 + "…, Birch, Fern (+2 more)")
+        self.assertIn(long_name, window.detail.toPlainText())
+        window.gallery.setCurrentIndex(window.model.index(1))
+        self.until(lambda: window._selected_asset() is not None and
+                   window._selected_asset()["asset_id"] == "generated-0001")
+        self.assertIn("unavailable or excess records", window.detail.toPlainText())
+        self.assertEqual(window.character_summary.text(), "Characters: Assignment unknown")
+
+    def test_character_summary_ignores_late_detail_for_previous_selection(self):
+        window = self.window
+        self.until(lambda: window.model._actionable)
+        entity = metadata.create_entity(self.database, "Character", "Mira")["entity_id"]
+        metadata.assign_entity(self.database, "generated-0000", entity)
+        window.apply_filters_button.click()
+        self.until(lambda: window.model._actionable)
+        request = window.model.request_detail
+        held = []
+
+        def hold_reply(asset, callback):
+            request(asset, lambda value, error: held.append((callback, value, error)))
+
+        with patch.object(window.model, "request_detail", hold_reply):
+            window.gallery.setCurrentIndex(window.model.index(0))
+            self.until(lambda: bool(held))
+        callback, value, error = held[0]
+        self.assertFalse(error)
+        self.assertEqual(value.asset_id, "generated-0000")
+        self.assertEqual(window.character_summary.text(), "")
+        window.gallery.setCurrentIndex(window.model.index(1))
+        self.until(lambda: window._selected_asset() is not None and
+                   window._selected_asset()["asset_id"] == "generated-0001")
+        self.assertEqual(window.character_summary.text(), "Characters: None assigned")
+        callback(value, error)
+        self.assertEqual(window.character_summary.text(), "Characters: None assigned")
+        self.assertEqual(json.loads(window.detail.toPlainText())["asset"]["asset_id"],
+                         "generated-0001")
 
     def test_library_sort_survives_manual_collection_round_trip(self):
         self.until(lambda: self.window.model._actionable)

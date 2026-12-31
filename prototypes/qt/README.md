@@ -151,6 +151,11 @@ enumeration. Very large trees still need a future streaming inventory.
 
 ## Tags and entities
 
+Select a card to see its assigned characters above the catalog details.
+The summary shows up to three canonical names in character sort order and
+counts any others. Long names are shortened in the summary. If the catalog
+detail is incomplete, **Assignment unknown** replaces the name list.
+
 To find artwork that still needs character tagging, set **Character assignment**
 to **Unassigned** and choose **Apply filters**. An artist, project or other
 entity alone leaves the artwork in this view. Assigning its first Character
