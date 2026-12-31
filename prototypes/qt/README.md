@@ -114,6 +114,10 @@ python -m benchmarks.gallery_fixture /tmp/artarchivist-fictional-gallery
    reports an explicit inspect error. The gallery does not substitute a cached
    thumbnail for an original. A malformed or oversized image also gets a
    thumbnail-error placeholder rather than a full-resolution grid decode.
+   With the gallery focused, press **Home** or **End** once to select the first
+   or last result in the active view. If its page is still loading, the current
+   selection stays in place. Moving focus, navigating elsewhere, or applying
+   a different filter cancels the pending jump.
 5. With a card selected, use keys `1` through `6` for New, Needs Review,
    Reviewed, Organized, Ignored, and Error. Choose draft workflow-state,
    media-type, rating, favorite, literal path/filename, canonical tag, entity,
