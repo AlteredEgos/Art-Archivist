@@ -1,5 +1,5 @@
 """Explicit metadata UI and migration-opening tests with fictional local media."""
-from contextlib import closing
+from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
@@ -22,7 +22,7 @@ from artarchivist import metadata
 from prototypes.qt.app import GalleryWindow, LibraryLauncher, MetadataEditor, main
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt.tests.gallery_wait import (
-    close_window_and_wait, wait_for_asset_at, wait_for_generation_after,
+    close_window_and_wait, dispose_window_and_wait, wait_for_asset_at, wait_for_generation_after,
     wait_for_gateway_condition, wait_for_initial_generation, wait_for_rank,
     wait_for_selected_asset,
     wait_for_startup_validation,
@@ -55,6 +55,11 @@ class MetadataUITests(unittest.TestCase):
         self.assertEqual(set(self.art.iterdir()), set(self.original))
         for path, original in self.original.items():
             self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), original)
+
+    def _dispose_launcher_gallery(self, launcher):
+        if launcher.gallery_window is not None:
+            dispose_window_and_wait(launcher.gallery_window, self.app)
+            launcher.gallery_window = None
 
     def editor(self, asset_id=None):
         dialog = MetadataEditor(self.database, asset_id, "fictional one.png" if asset_id else None)
@@ -166,7 +171,7 @@ class MetadataUITests(unittest.TestCase):
         self.assertEqual(reopened.asset_metadata["tags"][0]["tag_id"], tag_id)
         self.assertNotIn(parent_one["tag_id"], [record["tag_id"] for record in reopened.asset_metadata["tags"]])
         window = GalleryWindow(self.database)
-        self.addCleanup(close_window_and_wait, window, self.app)
+        self.addCleanup(dispose_window_and_wait, window, self.app)
         wait_for_startup_validation(window)
         wait_for_initial_generation(window, expected_count=2)
         row = wait_for_rank(window, self.asset_ids[0])
@@ -269,7 +274,7 @@ class MetadataUITests(unittest.TestCase):
         character = metadata.create_entity(self.database, "Character", "Mira")
         artist = metadata.create_entity(self.database, "Artist", "Mira")
         window = GalleryWindow(self.database)
-        self.addCleanup(close_window_and_wait, window, self.app)
+        self.addCleanup(dispose_window_and_wait, window, self.app)
         wait_for_startup_validation(window)
         wait_for_initial_generation(window, expected_count=2)
         editor = MetadataEditor(self.database, self.asset_ids[0], parent=window, catalog_window=window)
@@ -337,13 +342,13 @@ class MetadataUITests(unittest.TestCase):
         self.assertEqual(metadata.get_asset_metadata(self.database, self.asset_ids[1])["entities"], [])
         launcher = LibraryLauncher()
         self.addCleanup(launcher.close)
+        self.addCleanup(self._dispose_launcher_gallery, launcher)
         with patch("prototypes.qt.app.QFileDialog.getOpenFileName", return_value=(str(self.database), "")), \
                 patch("prototypes.qt.app.QMessageBox.information") as information:
             launcher.open_library()
         information.assert_not_called()  # Current opening creates no new backup.
         window = launcher.gallery_window
         self.assertIsNotNone(window)
-        self.addCleanup(close_window_and_wait, window, self.app)
         wait_for_startup_validation(window)
         wait_for_initial_generation(window, expected_count=2)
         row = wait_for_rank(window, self.asset_ids[0])
@@ -357,7 +362,7 @@ class MetadataUITests(unittest.TestCase):
         empty = self.root / "empty.sqlite3"
         initialize(empty)
         window = GalleryWindow(empty)
-        self.addCleanup(close_window_and_wait, window, self.app)
+        self.addCleanup(dispose_window_and_wait, window, self.app)
         wait_for_startup_validation(window)
         wait_for_initial_generation(window, expected_count=0)
         self.assertTrue(window.metadata_button.isEnabled())
@@ -388,7 +393,7 @@ class MetadataUITests(unittest.TestCase):
 
     def test_selection_change_and_model_reset_cannot_retarget_editor(self):
         window = GalleryWindow(self.database)
-        self.addCleanup(close_window_and_wait, window, self.app)
+        self.addCleanup(dispose_window_and_wait, window, self.app)
         wait_for_startup_validation(window)
         wait_for_initial_generation(window, expected_count=2)
         window.gallery.setCurrentIndex(window.model.index(0))
@@ -479,10 +484,13 @@ class MetadataUITests(unittest.TestCase):
 
     def test_launcher_migrates_v1_v2_v3_before_gallery_and_displays_verified_backup(self):
         for version in (1, 2, 3):
-            with self.subTest(version=version):
+            # A failed version must release its own workers before the next
+            # version starts, even if an assertion fails during open.
+            with self.subTest(version=version), ExitStack() as cleanup:
                 path, original = self.legacy_catalog(version)
                 launcher = LibraryLauncher()
-                self.addCleanup(launcher.close)
+                cleanup.callback(launcher.close)
+                cleanup.callback(self._dispose_launcher_gallery, launcher)
                 real_show = launcher._show_gallery
                 constructed = []
 
@@ -499,11 +507,6 @@ class MetadataUITests(unittest.TestCase):
                 self.assertEqual(constructed, [path])
                 window = launcher.gallery_window
                 self.assertIsNotNone(window)
-                closed = {'value': False}
-                def cleanup_window():
-                    if not closed['value']:
-                        close_window_and_wait(window, self.app)
-                self.addCleanup(cleanup_window)
                 wait_for_startup_validation(window)
                 wait_for_initial_generation(window, expected_count=1)
                 first = wait_for_asset_at(window, 0, self.asset_ids[0])
@@ -519,8 +522,6 @@ class MetadataUITests(unittest.TestCase):
                         "SELECT asset_id,current_path,media_type,sha256,byte_size,workflow_state,discovered_at "
                         "FROM assets").fetchone()
                     self.assertEqual(restored, original)
-                close_window_and_wait(window, self.app)
-                closed['value'] = True
 
     def test_launcher_refuses_missing_unknown_future_without_construction_or_changes(self):
         missing = self.root / "missing.sqlite3"
@@ -590,7 +591,7 @@ class MetadataUITests(unittest.TestCase):
                 self.failed.emit("fictional queued failure")
 
         window = GalleryWindow(self.database)
-        self.addCleanup(close_window_and_wait, window, self.app)
+        self.addCleanup(dispose_window_and_wait, window, self.app)
         wait_for_startup_validation(window)
         wait_for_initial_generation(window, expected_count=2)
         worker = FinishingWorker(window)

@@ -30,6 +30,7 @@ from artarchivist.gallery_query import (DETAIL_LIST_SIZE, CharacterFilter, Galle
 from prototypes.qt.app import BulkCurationDialog, GalleryWindow, MetadataEditor
 from prototypes.qt.gallery_filters import CatalogReply, RequestClass
 from prototypes.qt import gallery_operations
+from prototypes.qt.tests.gallery_wait import dispose_window_and_wait
 
 
 class GalleryFilterWindowTests(unittest.TestCase):
@@ -54,12 +55,15 @@ class GalleryFilterWindowTests(unittest.TestCase):
                                     private_root=Path(self.temp.name) / "private")
         self.window.show()
 
+    def _dispose_gallery(self):
+        if self.window is not None:
+            dispose_window_and_wait(self.window, self.app)
+            self.window = None
+
     def tearDown(self):
         closed = False
         try:
-            self.window.close()
-            self.until(lambda: self.window.catalog_client.gateway.close_complete and
-                       not self.window.isVisible())
+            self._dispose_gallery()
             closed = True
             self.assertEqual(self.callback_errors, [])
         finally:
@@ -2037,8 +2041,7 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertNotEqual(self.window.collection_feedback.text(), "Collection saved.")
 
     def test_empty_collection_create_and_delete_reconcile_base_once(self):
-        self.window.close()
-        self.until(lambda: self.window.catalog_client.gateway.close_complete)
+        self._dispose_gallery()
         empty = Path(self.temp.name) / "empty-collections.sqlite3"
         initialize(empty)
         self.window = GalleryWindow(empty, enable_thumbnails=False,
@@ -2512,8 +2515,7 @@ class GalleryFilterWindowTests(unittest.TestCase):
         # The worker's registered startup validator is not allowed to publish
         # an actionable gallery or enabled controls after containment failure.
         from prototypes.qt import gallery_operations
-        self.window.close()
-        self.until(lambda: self.window.catalog_client.gateway.close_complete)
+        self._dispose_gallery()
         with (patch.object(gallery_operations.source_api, "list_sources",
                            return_value=[{"root_path": str(self.temp.name),
                                           "source_id": "generated-invalid", "name": "Invalid",
@@ -2535,8 +2537,7 @@ class GalleryFilterWindowTests(unittest.TestCase):
         # The initial Apply has higher gateway priority than legacy reads.  A
         # source/collection list queued before it could be cancelled forever.
         from prototypes.qt import gallery_operations
-        self.window.close()
-        self.until(lambda: self.window.catalog_client.gateway.close_complete)
+        self._dispose_gallery()
         root = Path(self.temp.name) / "registered-source"
         root.mkdir()
         with connect(self.database) as db:
