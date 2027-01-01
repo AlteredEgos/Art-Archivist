@@ -93,6 +93,7 @@ class GalleryQuery:
     order: GalleryOrder = GalleryOrder.LIBRARY
     character: CharacterFilter = CharacterFilter.ALL
     second_entity_id: str | None = None
+    metadata_text: str = ""
 
     def __post_init__(self) -> None:
         if self.state is not None and (type(self.state) is not str or self.state not in REVIEW_STATES):
@@ -120,6 +121,11 @@ class GalleryQuery:
         if type(self.path_text) is not str:
             raise ValueError("Literal path must be text")
         object.__setattr__(self, "path_text", self.path_text.strip())
+        _optional_text(self.metadata_text, "Metadata text", 512)
+        if type(self.metadata_text) is not str or any(
+                unicodedata.category(char) == "Cs" for char in self.metadata_text):
+            raise ValueError("Metadata search requires valid Unicode text")
+        object.__setattr__(self, "metadata_text", self.metadata_text.strip())
         if type(self.order) is not GalleryOrder:
             raise ValueError("Unknown gallery order")
         if ((self.collection_id is not None) !=
@@ -133,7 +139,8 @@ class GalleryQuery:
     def with_facets(self, **changes: Any) -> GalleryQuery:
         """Apply selected facet changes; an untouched duplicate digest persists."""
         allowed = {"state", "source_id", "media_type", "tag_id", "entity_id", "rating",
-                   "second_entity_id", "favorite", "character", "path_text", "duplicate_digest"}
+                   "second_entity_id", "favorite", "character", "path_text", "metadata_text",
+                   "duplicate_digest"}
         if not set(changes) <= allowed:
             raise ValueError("Unknown or base-view gallery facet")
         return replace(self, **changes)
@@ -279,6 +286,19 @@ def compile_query(query: GalleryQuery) -> CompiledQuery:
     if query.path_text:
         clauses.append("assets.current_path LIKE ? ESCAPE '\\'")
         params.append(_literal_like(query.path_text))
+    if query.metadata_text:
+        # Search only direct assignments. Multiple matching names or aliases
+        # must not multiply gallery rows or affect the selected sort order.
+        needle = _normalize_taxonomy_text(query.metadata_text)
+        clauses.append(
+            "(EXISTS (SELECT 1 FROM asset_tags at CROSS JOIN tags t ON t.tag_id=at.tag_id "
+            "WHERE at.asset_id=assets.asset_id AND (instr(t.normalized_name,?) OR EXISTS "
+            "(SELECT 1 FROM tag_aliases ta WHERE ta.tag_id=t.tag_id AND instr(ta.normalized_alias,?)))) "
+            "OR EXISTS (SELECT 1 FROM asset_entities ae CROSS JOIN entities e ON e.entity_id=ae.entity_id "
+            "WHERE ae.asset_id=assets.asset_id AND (instr(e.normalized_name,?) OR EXISTS "
+            "(SELECT 1 FROM entity_aliases ea WHERE ea.entity_id=e.entity_id "
+            "AND ea.entity_type=e.entity_type AND instr(ea.normalized_alias,?)))))")
+        params.extend((needle,) * 4)
     if query.tag_id is not None:
         clauses.append("EXISTS (SELECT 1 FROM asset_tags AS at WHERE at.asset_id=assets.asset_id AND at.tag_id=?)")
         params.append(query.tag_id)
@@ -698,6 +718,10 @@ def normalize_lookup_text(value: str) -> str:
         raise ValueError("Picker text must be at most 128 code points")
     if any(unicodedata.category(char) == "Cc" and not char.isspace() for char in value):
         raise ValueError("Picker text contains a control character")
+    return _normalize_taxonomy_text(value)
+
+
+def _normalize_taxonomy_text(value: str) -> str:
     display = " ".join(unicodedata.normalize("NFC", value).split())
     return unicodedata.normalize("NFC", display.casefold())
 

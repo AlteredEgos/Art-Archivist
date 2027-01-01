@@ -204,8 +204,8 @@ def frozen_gallery_filter_smoke(launchable: Path, environment: dict[str, str]) -
             retain_failure("nonzero exit", completed.stdout, completed.stderr,
                            completed.returncode)
             raise ValueError("Frozen gallery filter smoke failed; generated fixture retained")
-        expected = {"schema": "artarchivist.gallery-filter-smoke.v2", "status": "passed",
-                    "paired_entity_matches": 1,
+        expected = {"schema": "artarchivist.gallery-filter-smoke.v3", "status": "passed",
+                    "paired_entity_matches": 1, "metadata_text_matches": 2,
                     "bounded_first_page": 64, "bounded_more_page": 4,
                     "composed_matches": 1, "clear_matches": 3, "prior_matches": 2,
                     "stale_refused": True, "source_io_calls": 0, "close_complete": True}

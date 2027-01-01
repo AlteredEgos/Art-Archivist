@@ -151,6 +151,75 @@ class GalleryQueryTests(unittest.TestCase):
         self.assertIsNone(query.clear_filters().duplicate_digest)
         self.assertIn("ESCAPE '\\'", compile_query(query).where_sql)
 
+    def test_metadata_text_validation_and_filter_round_trip(self):
+        for invalid in (None, 0, "a\tb", "a\x00", "\ud800", " " * 512 + "a"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                GalleryQuery(metadata_text=invalid)
+        query = GalleryQuery(metadata_text="ß" * 512).with_facets(path_text="literal")
+        self.assertEqual(query.metadata_text, "ß" * 512)
+        self.assertIn("ss" * 512, compile_query(query).params)
+        cleared = query.with_facets(metadata_text="  \u2003 ")
+        self.assertEqual(cleared, GalleryQuery(path_text="literal"))
+        self.assertEqual(query.clear_filters(), GalleryQuery())
+
+    def test_metadata_text_matches_direct_names_and_aliases_as_literal_substrings(self):
+        metadata.add_entity_alias(self.path, "entity-artist", "Café Straße")
+        metadata.add_tag_alias(self.path, "tag-child", "100%_complete")
+        for text, expected in (
+            ("ky", ["asset-0", "asset-1"]),  # no implicit parent for Cloud
+            ("zur", ["asset-0", "asset-1"]),
+            ("obi", ["asset-0", "asset-1", "asset-2"]),  # Artist and Character
+            ("irD", ["asset-0", "asset-2"]),
+            ("  FE\u0301   STRASS ", ["asset-1"]),
+            ("%_", ["asset-2"]),
+            ("' OR 1=1 --", []),
+            ("literal", []),  # path only
+            ("Vacant", []),  # unassigned
+        ):
+            with self.subTest(text=text):
+                first = self._first(GalleryQuery(metadata_text=text))
+                self.assertEqual([r["asset_id"] for r in first.rows], expected)
+                self.assertEqual(first.token.count, len(expected))
+
+    def test_metadata_text_intersects_path_exact_facets_and_collection(self):
+        query = GalleryQuery(metadata_text="sky", path_text="literal",
+                             entity_id="entity-character", duplicate_digest="shared-digest")
+        self.assertEqual([r["asset_id"] for r in self._first(query).rows], ["asset-0"])
+        self.assertEqual(self._first(query.with_facets(path_text="AX")).token.count, 0)
+        entity_hit = GalleryQuery(metadata_text="Bird", path_text="AX")
+        self.assertEqual(self._first(entity_hit).token.count, 0)
+        collection = GalleryQuery(collection_id="collection-1", order=GalleryOrder.MANUAL_COLLECTION)
+        selected = collection.with_facets(metadata_text="Robin")
+        self.assertEqual([r["asset_id"] for r in self._first(selected).rows], ["asset-2", "asset-0"])
+        self.assertEqual(selected.clear_filters(), collection)
+
+    def test_metadata_text_multiple_matches_keep_unique_count_pages_and_rank(self):
+        metadata.add_entity_alias(self.path, "entity-character", "Sky bird")
+        ids = [f"match-{i:04}" for i in range(PAGE_SIZE)]
+        self.writer.executemany(
+            "INSERT INTO assets(asset_id,current_path,media_type,sha256,byte_size) "
+            "VALUES(?,?,'image/png','generated',1)",
+            ((key, f"/generated/{key}.png") for key in reversed(ids)))
+        self.writer.executemany(
+            "INSERT INTO asset_tags(asset_id,tag_id) VALUES(?,'tag-root')", ((key,) for key in ids))
+        self.writer.commit()
+        # Sky and Blue Sky both match each tagged asset. Sky bird also hits
+        # asset-0 and independently includes asset-2 through its Character.
+        query = GalleryQuery(metadata_text="sky", order=GalleryOrder.PATH_ASC)
+        expected = ["asset-0", "asset-1", "asset-2", *ids]
+        first = self._first(query)
+        self.assertEqual(first.token.count, len(expected))
+        with snapshot(self.reader, self.path) as context:
+            second = later_page(self.reader, context, query, first.token, self.incarnation, 1, 1)
+            self.assertEqual([r["asset_id"] for r in (*first.rows, *second.rows)], expected)
+            for index in (0, PAGE_SIZE - 1, PAGE_SIZE, len(expected) - 1):
+                rank = rank_for_asset(self.reader, context, query, first.token,
+                                      self.incarnation, 1, expected[index])
+                self.assertEqual(rank.row, index)
+            missing = rank_for_asset(self.reader, context, query, first.token,
+                                     self.incarnation, 1, "asset-3")
+            self.assertIsNone(missing.row)
+
     def test_sort_pages_and_rank_agree_with_independent_expected_order(self):
         records = []
         for number in range(600):

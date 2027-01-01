@@ -344,6 +344,91 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertEqual(self.window.model._query.duplicate_digest, "shared")
         self.assertIsNone(self.window.source_box.currentData())
 
+    def test_metadata_text_enter_intersects_path_and_favorites_without_retargeting(self):
+        window = self.window
+        model = window.model
+        self.until(lambda: model._actionable)
+        robin = metadata.create_entity(self.database, "Character", "Robin")["entity_id"]
+        metadata.add_entity_alias(self.database, robin, "Redwing")
+        for number in (1, 2, 21):
+            metadata.assign_entity(self.database, f"generated-{number:04}", robin)
+        with connect(self.database) as db:
+            db.execute("UPDATE assets SET favorite=1 WHERE asset_id < 'generated-0021'")
+        favorites = window.favorite_filter_box
+        favorites.setCurrentIndex(favorites.findData(curation.FavoriteFilter.FAVORITES))
+        window.search_box.setText("1.png")
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model.rowCount() == 2)
+        window.gallery.setCurrentIndex(model.index(1))
+        self.until(lambda: window._selected_asset() is not None)
+        self.assertEqual(window._selected_asset()["asset_id"], "generated-0011")
+
+        box = window.metadata_search_box
+        self.assertEqual(box.accessibleName(), "Assigned tag or entity text filter")
+        generation = model._generation
+        QTest.keyClick(window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        self.assertTrue(window.search_box.hasFocus())
+        QTest.keyClick(window.search_box, Qt.Key.Key_Tab)
+        self.assertTrue(box.hasFocus())
+        QTest.keyClicks(box, "dwi")
+        self.assertEqual(model._query.metadata_text, "")
+        self.assertEqual(model._generation, generation)
+        self.assertEqual(window._selected_asset()["asset_id"], "generated-0011")
+        QTest.keyClick(box, Qt.Key.Key_Return)
+        self.assertIsNone(window._selected_asset())
+        self.assertFalse(window.metadata_button.isEnabled())
+        self.until(lambda: model._actionable and model._generation > generation)
+        self.assertEqual(model._query.metadata_text, "dwi")
+        self.assertEqual(model._query.path_text, "1.png")
+        self.assertEqual(model.rowCount(), 1)
+        self.assertEqual(model.asset_at(0)["asset_id"], "generated-0001")
+        self.assertFalse(window.gallery.currentIndex().isValid())
+        self.assertIsNone(window._selected_asset())
+
+        # An invalid draft cannot broaden the applied query or reset its view.
+        applied = model._generation
+        box.setText("x" * 513)
+        QTest.keyClick(box, Qt.Key.Key_Return)
+        self.assertIn("512", window.filter_feedback.text())
+        self.assertEqual(model._generation, applied)
+        self.assertEqual(model._query.metadata_text, "dwi")
+        self.assertEqual(model.rowCount(), 1)
+
+    def test_metadata_text_alone_blocks_collection_reorder_until_cleared(self):
+        window = self.window
+        model = window.model
+        self.until(lambda: model._actionable)
+        ids = [f"generated-{number:04}" for number in range(3)]
+        collection_id = collection_api.create_collection(self.database, "Studies")["collection_id"]
+        for asset_id in ids:
+            collection_api.add_member(self.database, collection_id, asset_id)
+        tag = metadata.create_tag(self.database, "Sky")["tag_id"]
+        metadata.add_tag_alias(self.database, tag, "Azure")
+        metadata.assign_tag(self.database, ids[0], tag)
+        artist = metadata.create_entity(self.database, "Artist", "Mazurka")["entity_id"]
+        metadata.assign_entity(self.database, ids[2], artist)
+        window.refresh_collections()
+        self.until(lambda: window.collection_box.findData(collection_id) >= 0)
+        window.collection_box.setCurrentIndex(window.collection_box.findData(collection_id))
+        self.until(lambda: model._actionable and model._collection_id == collection_id and
+                   model.rowCount() == 3)
+        window.metadata_search_box.setText("zur")
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.metadata_text == "zur")
+        self.assertEqual([model.asset_at(i)["asset_id"] for i in range(model.rowCount())],
+                         [ids[0], ids[2]])
+        window.gallery.setCurrentIndex(model.index(0))
+        self.until(lambda: window.remove_member_button.isEnabled())
+        self.assertFalse(window.move_down_button.isEnabled())
+        window.clear_filters_button.click()
+        self.until(lambda: model._actionable and model.rowCount() == 3)
+        self.assertEqual(window.metadata_search_box.text(), "")
+        self.assertEqual(model._query.metadata_text, "")
+        self.assertEqual(model._query.collection_id, collection_id)
+        window.gallery.setCurrentIndex(model.index(0))
+        self.until(lambda: window.move_down_button.isEnabled())
+        self.assertEqual(collection_api.list_members(self.database, collection_id), ids)
+
     def test_clear_keeps_manual_collection_but_removes_all_facets_and_digest(self):
         self.until(lambda: self.window.model._actionable)
         collection = collection_api.create_collection(self.database, "Gallery subset")
