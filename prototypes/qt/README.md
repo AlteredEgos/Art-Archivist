@@ -174,6 +174,19 @@ do not count. For example, choose Mira under **Assigned entity**, select
 **Two or more**, and apply the filters to find artwork tagged with Mira and
 at least one other Character. The filters use recorded assignments only.
 
+To find **two specific credits together**, choose Mira under **Assigned
+entity**, click **Add another**, then choose Robin and click **Apply filters**.
+Each result has both credits and can have others. You can also combine a
+Character with an Artist, even if they share a name. Choose by type or alias.
+Two aliases of the same entity count as one credit, so choose a different
+second entity.
+
+For long names, hover over the required label or the second lookup field
+to see the full selected name and type.
+**Clear** beside the lookup keeps the first required entity. **Remove first**
+keeps the current lookup choice. Apply to update the results. **Clear filters
+(keep collection)** clears both choices and the other filters immediately.
+
 Choose **Tags and entities…** beside the inspector to create/rename tags and
 Character, Artist, Project, Location, Client or Franchise entities. The manager
 also opens with no selected asset for taxonomy setup; explicit assignment buttons

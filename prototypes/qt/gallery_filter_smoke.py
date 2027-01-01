@@ -163,6 +163,27 @@ def run_gallery_filter_smoke(app, window_type, catalog: Path,
                 if labels() != ["alpha.png", "bravo.jpg", "charlie.png"]:
                     raise AssertionError("Clear did not restore the complete library")
 
+                entity.set_choice(character_id, "Phoenix · Character", lookup_text="Phoenix")
+                window.add_entity_button.click()
+                entity.text.setText("Phoenix")
+                _wait(app, lambda: not entity._loading and entity.results.count() == 2,
+                      "second entity candidates")
+                entity.results.itemClicked.emit(entity.results.item(0))
+                artist_id = entity.selected_id
+                if not artist_id or artist_id == character_id:
+                    raise AssertionError("Second credit lost its independent identity")
+                previous = model._generation
+                window.apply_filters_button.click()
+                _wait(app, lambda: model._generation > previous and model._actionable and
+                      model._query == GalleryQuery(entity_id=character_id, second_entity_id=artist_id),
+                      "paired entity publication")
+                if labels() != ["charlie.png"]:
+                    raise AssertionError("Both direct assignments must match on the same artwork")
+                previous = model._generation
+                window.clear_filters_button.click()
+                _wait(app, lambda: model._generation > previous and model._actionable and
+                      model._query == GalleryQuery(), "clear both entity choices")
+
                 source.set_choice(amber_id, "Amber")
                 previous = model._generation
                 window.apply_filters_button.click()
@@ -185,7 +206,8 @@ def run_gallery_filter_smoke(app, window_type, catalog: Path,
         window.close()
         _wait(app, lambda: window.catalog_client.gateway.close_complete and
               not window.isVisible(), "actual gateway and window close", seconds=15)
-    return {"schema": "artarchivist.gallery-filter-smoke.v1", "status": "passed",
+    return {"schema": "artarchivist.gallery-filter-smoke.v2", "status": "passed",
+            "paired_entity_matches": 1,
             "bounded_first_page": 64, "bounded_more_page": 4,
             "composed_matches": 1, "clear_matches": 3, "prior_matches": 2,
             "stale_refused": True, "source_io_calls": 0, "close_complete": True}

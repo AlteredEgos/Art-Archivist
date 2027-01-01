@@ -298,6 +298,64 @@ class GalleryQueryTests(unittest.TestCase):
         self.assertEqual(self._first(GalleryQuery(rating=RatingFilter(RatingMode.AT_LEAST, 4))).token.count, 3)
         self.assertEqual(self._first(GalleryQuery(favorite=FavoriteFilter.NOT_FAVORITES)).token.count, 1)
 
+    def test_second_entity_requires_distinct_valid_selection(self):
+        with self.assertRaises(ValueError):
+            GalleryQuery(second_entity_id="entity-character")
+        first = GalleryQuery(entity_id="entity-artist")
+        for invalid in ("entity-artist", "", 1, "x" * 257, "bad\x00id"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                first.with_facets(second_entity_id=invalid)
+        with self.assertRaises(StaleFilter):
+            self._first(first.with_facets(second_entity_id="missing"))
+        self.assertEqual(self._first(first.with_facets(second_entity_id="entity-empty")).token.count, 0)
+
+    def test_entity_pair_uses_alias_identity_and_intersects_collection_and_facets(self):
+        mira = metadata.create_entity(self.path, "Character", "Mira")["entity_id"]
+        for key in ("asset-0", "asset-1", "asset-2", "asset-3"):
+            metadata.assign_entity(self.path, key, mira)
+        with snapshot(self.reader, self.path) as context:
+            bird = lookup_taxonomy(self.reader, context, LookupKind.ENTITY, "Bird")
+        base = GalleryQuery(entity_id=mira, source_id="source-1")
+        pair = base.with_facets(second_entity_id=bird.rows[0]["id"])
+        artist = pair.with_facets(second_entity_id="entity-artist")
+        manual = GalleryQuery(collection_id="collection-1", order=GalleryOrder.MANUAL_COLLECTION)
+        both = manual.with_facets(entity_id=mira, second_entity_id="entity-character")
+        for query, expected in (
+                (pair, ["asset-0"]), (artist, ["asset-1"]),
+                (artist.with_facets(character=CharacterFilter.MULTIPLE), []),
+                (pair.with_facets(second_entity_id=None), ["asset-0", "asset-1", "asset-3"]),
+                (both, ["asset-2", "asset-0"])):
+            with self.subTest(query=query):
+                first = self._first(query)
+                self.assertEqual(first.token.count, len(expected))
+                self.assertEqual([row["asset_id"] for row in first.rows], expected)
+        self.assertEqual(both.clear_filters(), manual)
+
+    def test_pair_page_rank_and_token_require_both_entities(self):
+        keys = [f"pair-{i:04}" for i in range(PAGE_SIZE + 1)]
+        self.writer.executemany(
+            "INSERT INTO assets(asset_id,current_path,media_type,sha256,byte_size) "
+            "VALUES(?,?,'image/png','generated',1)",
+            ((key, f"/generated/{key}.png") for key in reversed(keys)))
+        self.writer.executemany(
+            "INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,?)",
+            ((key, entity) for key in keys for entity in ("entity-character", "entity-artist")))
+        self.writer.commit()
+        query = GalleryQuery(entity_id="entity-character", second_entity_id="entity-artist",
+                             order=GalleryOrder.CHARACTER_ASC)
+        first = self._first(query)
+        self.assertEqual(first.token.count, len(keys))
+        with snapshot(self.reader, self.path) as context:
+            second = later_page(self.reader, context, query, first.token, self.incarnation, 1, 1)
+            self.assertEqual([r["asset_id"] for r in (*first.rows, *second.rows)], keys)
+            for key, expected in ((keys[-1], PAGE_SIZE), ("asset-0", None)):
+                rank = rank_for_asset(self.reader, context, query, first.token,
+                                      self.incarnation, 1, key)
+                self.assertEqual(rank.row, expected)
+            with self.assertRaises(ViewChanged):
+                later_page(self.reader, context, query.with_facets(second_entity_id=None),
+                           first.token, self.incarnation, 1, 1)
+
     def test_character_assignment_counts_assets_and_intersects_exact_entities(self):
         self.writer.execute(
             "INSERT INTO entities(entity_id,entity_type,name,normalized_name) "

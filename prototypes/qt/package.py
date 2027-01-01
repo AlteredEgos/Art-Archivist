@@ -127,6 +127,8 @@ def frozen_gallery_filter_smoke(launchable: Path, environment: dict[str, str]) -
                            (ids[name], ids["child" if name == "charlie" else "parent"]))
                 db.execute("INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,?)",
                            (ids[name], ids["artist" if name == "bravo" else "character"]))
+            db.execute("INSERT INTO asset_entities(asset_id,entity_id) VALUES(?,?)",
+                       (ids["charlie"], ids["artist"]))
 
         def snapshot():
             with closing(sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True)) as db:
@@ -202,7 +204,8 @@ def frozen_gallery_filter_smoke(launchable: Path, environment: dict[str, str]) -
             retain_failure("nonzero exit", completed.stdout, completed.stderr,
                            completed.returncode)
             raise ValueError("Frozen gallery filter smoke failed; generated fixture retained")
-        expected = {"schema": "artarchivist.gallery-filter-smoke.v1", "status": "passed",
+        expected = {"schema": "artarchivist.gallery-filter-smoke.v2", "status": "passed",
+                    "paired_entity_matches": 1,
                     "bounded_first_page": 64, "bounded_more_page": 4,
                     "composed_matches": 1, "clear_matches": 3, "prior_matches": 2,
                     "stale_refused": True, "source_io_calls": 0, "close_complete": True}

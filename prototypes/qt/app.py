@@ -4,6 +4,7 @@ from __future__ import annotations
 from argparse import ArgumentParser
 from collections import OrderedDict, deque
 from dataclasses import dataclass, replace
+from html import escape
 from pathlib import Path
 import uuid
 import ctypes
@@ -213,6 +214,7 @@ class AssetModel(QAbstractListModel):
         self._type_filter: str | None = None
         self._tag_filter: str | None = None
         self._entity_filter: str | None = None
+        self._second_entity_filter: str | None = None
         self._character_filter = CharacterFilter.ALL
         self._search: str = ""
         self._duplicate_hash: str | None = None
@@ -242,7 +244,7 @@ class AssetModel(QAbstractListModel):
     @property
     def has_active_filters(self) -> bool:
         return bool(self._filter or self._source_filter or self._type_filter
-                    or self._tag_filter or self._entity_filter
+                    or self._tag_filter or self._entity_filter or self._second_entity_filter
                     or self._character_filter is not CharacterFilter.ALL
                     or self._search or self._duplicate_hash
                     or self._rating_filter.mode != RatingMode.ALL
@@ -444,6 +446,7 @@ class AssetModel(QAbstractListModel):
         self._filter, self._source_filter = query.state, query.source_id
         self._type_filter, self._tag_filter = query.media_type, query.tag_id
         self._entity_filter = query.entity_id
+        self._second_entity_filter = query.second_entity_id
         self._character_filter = query.character
         self._rating_filter, self._favorite_filter = query.rating, query.favorite
         self._search, self._duplicate_hash = query.path_text, query.duplicate_digest
@@ -489,7 +492,8 @@ class AssetModel(QAbstractListModel):
             candidate = GalleryQuery(
                 state=self._filter, source_id=self._source_filter,
                 media_type=self._type_filter, tag_id=self._tag_filter,
-                entity_id=self._entity_filter, rating=self._rating_filter,
+                entity_id=self._entity_filter, second_entity_id=self._second_entity_filter,
+                rating=self._rating_filter,
                 character=self._character_filter,
                 favorite=self._favorite_filter, path_text=self._search,
                 duplicate_digest=self._duplicate_hash,
@@ -2792,6 +2796,8 @@ class GalleryFilterPicker(QWidget):
 
     def _edited(self, value, *, browse=False):
         # Changing type invalidates a choice even if Browse used an empty prefix.
+        if self.kind == "entity":
+            self.text.setToolTip("")
         self.unresolved = bool(value) or (browse and (self.selected_id is not None or self.unresolved))
         self.selected_id = None
         self.selected_label = ""
@@ -2818,6 +2824,8 @@ class GalleryFilterPicker(QWidget):
         self._cursor = None
         self._loading = False
         self.text.blockSignals(True)
+        if self.kind == "entity":
+            self.text.setToolTip("")
         self.text.clear()
         self.text.blockSignals(False)
         self.results.clear()
@@ -2825,6 +2833,17 @@ class GalleryFilterPicker(QWidget):
         self.more.setEnabled(False)
         self.feedback.setText(self._empty_feedback)
         self.changed.emit()
+
+    def set_second_entity_mode(self, active):
+        self._empty_feedback = "No second entity selected" if active else "All"
+        self.text.setPlaceholderText("Find a second entity…" if active else "Find one entity…")
+        self.text.setAccessibleName("Second required entity lookup" if active else
+                                    "Gallery entity canonical lookup")
+        self.clear_button.setAccessibleName("Clear second entity" if active else "Clear entity")
+        # Two wrapped names can squeeze the lookup below its minimum height.
+        self.feedback.setWordWrap(not active)
+        if self.selected_id is None and not self.unresolved and not self._loading:
+            self.feedback.setText(self._empty_feedback)
 
     def set_choice(self, identifier, label, *, lookup_text=None):
         self._epoch += 1
@@ -2834,6 +2853,8 @@ class GalleryFilterPicker(QWidget):
         self._loading = False
         self.text.blockSignals(True)
         self.text.setText(label if lookup_text is None else lookup_text)
+        if self.kind == "entity":
+            self.text.setToolTip(f"<qt>{escape(label)}</qt>" if identifier is not None else "")
         self.text.blockSignals(False)
         self.unresolved = identifier is None and bool(self.text.text())
         self.results.hide()
@@ -3348,6 +3369,21 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.character_filter_box.currentIndexChanged.connect(self._draft_edited)
         self.gallery_tag_picker = GalleryFilterPicker(self.catalog_client, "tag", self)
         self.gallery_entity_picker = GalleryFilterPicker(self.catalog_client, "entity", self)
+        self._required_entity_id = None
+        self.add_entity_button = QPushButton("Add another")
+        self.add_entity_button.setAccessibleName("Require another assigned entity")
+        self.add_entity_button.setToolTip("Keep this entity and choose a second one. Artwork must have both.")
+        self.add_entity_button.setEnabled(False)
+        self.add_entity_button.clicked.connect(self._add_entity_filter)
+        self.remove_entity_button = QPushButton("Remove first")
+        self.remove_entity_button.setAccessibleName("Remove first required entity")
+        self.remove_entity_button.clicked.connect(self._remove_entity_filter)
+        self.remove_entity_button.hide()
+        self.required_entity_label = QLabel()
+        self.required_entity_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.required_entity_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.required_entity_label.hide()
+        self.gallery_entity_picker.changed.connect(self._update_entity_controls)
         self.gallery_source_picker = GalleryFilterPicker(self.catalog_client, "source", self)
         for picker in (self.gallery_tag_picker, self.gallery_entity_picker,
                        self.gallery_source_picker):
@@ -3441,9 +3477,13 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             column = QVBoxLayout()
             header = QHBoxLayout()
             header.addWidget(QLabel(label))
-            if picker.entity_type_box is not None:
+            if picker is self.gallery_entity_picker:
                 header.addWidget(picker.entity_type_box)
+                header.addWidget(self.add_entity_button)
+                header.addWidget(self.remove_entity_button)
             column.addLayout(header)
+            if picker is self.gallery_entity_picker:
+                column.addWidget(self.required_entity_label)
             column.addWidget(picker)
             canonical_filters_row.addLayout(column, 1)
         filter_actions_row = QHBoxLayout()
@@ -3622,6 +3662,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                         self.gallery_entity_picker.entity_type_box,
                         self.gallery_entity_picker.text, self.gallery_entity_picker.browse,
                         self.gallery_entity_picker.more, self.gallery_entity_picker.clear_button,
+                        self.add_entity_button, self.remove_entity_button,
                         self.character_filter_box,
                         self.apply_filters_button, self.clear_filters_button,
                         self.collection_box)
@@ -3761,6 +3802,37 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self._draft_epoch += 1
         self._filter_notice("Draft changed. Apply filters to update the gallery.")
 
+    def _update_entity_controls(self):
+        self.add_entity_button.setEnabled(self._required_entity_id is None and
+                                          self.gallery_entity_picker.selected_id is not None)
+
+    def _add_entity_filter(self):
+        picker = self.gallery_entity_picker
+        if self._required_entity_id is not None or picker.selected_id is None:
+            return
+        self._required_entity_id = picker.selected_id
+        self.required_entity_label.setText(f"Required: {picker.selected_label}")
+        self.required_entity_label.setToolTip(f"<qt>{escape(picker.selected_label)}</qt>")
+        self.remove_entity_button.setAccessibleDescription(picker.selected_label)
+        self.required_entity_label.show()
+        self.add_entity_button.hide()
+        self.remove_entity_button.show()
+        picker.set_second_entity_mode(True)
+        picker.clear_choice()
+        picker.text.setFocus()
+
+    def _remove_entity_filter(self):
+        self._required_entity_id = None
+        self.required_entity_label.clear()
+        self.required_entity_label.setToolTip("")
+        self.remove_entity_button.setAccessibleDescription("")
+        self.required_entity_label.hide()
+        self.remove_entity_button.hide()
+        self.add_entity_button.show()
+        self.gallery_entity_picker.set_second_entity_mode(False)
+        self._update_entity_controls()
+        self._draft_edited()
+
     def _candidate_from_draft(self):
         for label, picker in (("tag", self.gallery_tag_picker),
                               ("entity", self.gallery_entity_picker),
@@ -3768,12 +3840,14 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             if picker.unresolved:
                 raise ValueError(f"Resolve or clear the {label} picker before Apply")
         collection_id = self.model._collection_id
+        current_entity = self.gallery_entity_picker.selected_id
         return GalleryQuery(
             state=None if self.filter_box.currentData() == "all" else self.filter_box.currentData(),
             source_id=self.gallery_source_picker.selected_id,
             media_type=self.type_box.currentData(),
             tag_id=self.gallery_tag_picker.selected_id,
-            entity_id=self.gallery_entity_picker.selected_id,
+            entity_id=self._required_entity_id or current_entity,
+            second_entity_id=current_entity if self._required_entity_id is not None else None,
             character=self.character_filter_box.currentData(),
             rating=self.rating_filter_box.currentData(),
             favorite=self.favorite_filter_box.currentData(),
@@ -3817,6 +3891,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                     self.favorite_filter_box, self.character_filter_box):
             box.setCurrentIndex(0)
         self.search_box.clear()
+        self._remove_entity_filter()
         for picker in (self.gallery_source_picker, self.gallery_tag_picker,
                        self.gallery_entity_picker):
             picker.clear_choice()
