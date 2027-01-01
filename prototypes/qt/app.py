@@ -5868,6 +5868,36 @@ def _benchmark_wait(app: QApplication, predicate, label: str, *, seconds=10.0):
     raise RuntimeError(f"Benchmark timed out waiting for {label}")
 
 
+def _benchmark_startup(app: QApplication, window: GalleryWindow):
+    """Preserve terminal startup failures without logging private worker messages."""
+    failures = []
+
+    def observe(reply):
+        if reply.category == RequestClass.APPLY and reply.status != "ok":
+            status = reply.status if reply.status in {
+                "deadline", "cancelled", "superseded", "catalog_replaced",
+                "catalog_unavailable", "view_changed",
+            } else "error"
+            failures.append(status)
+
+    def ready():
+        if failures:
+            raise RuntimeError(f"Benchmark initial page failed ({failures[0]})")
+        if not window.centralWidget().isEnabled():
+            raise RuntimeError("Benchmark catalog startup validation failed")
+        return window.model._actionable and window.model._token is not None
+
+    gateway = window.catalog_client.gateway
+    gateway.completed.connect(observe, Qt.ConnectionType.QueuedConnection)
+    try:
+        window.show()
+        for _ in range(5):
+            app.processEvents()
+        _benchmark_wait(app, ready, "initial count and first page")
+    finally:
+        gateway.completed.disconnect(observe)
+
+
 def _benchmark_select_id(app: QApplication, window: GalleryWindow, asset_id: str):
     result = []
     window.model.request_rank(asset_id, lambda row, error: result.append((row, error)))
@@ -6221,28 +6251,28 @@ def _main_admitted(args, parser):
         window = GalleryWindow(args.catalog, enable_thumbnails=not args.benchmark_json)
     else:
         window = LibraryLauncher()
+    if args.benchmark_json:
+        try:
+            _benchmark_startup(app, window)
+            if external_launch_ns:
+                startup_ms = (time.time_ns() - int(external_launch_ns)) / 1_000_000
+            else:
+                startup_ms = (time.perf_counter() - started) * 1_000
+            result = run_benchmark(app, window, startup_ms)
+            args.benchmark_json.parent.mkdir(parents=True, exist_ok=True)
+            args.benchmark_json.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        finally:
+            window.close()
+            _benchmark_wait(app, lambda: window.catalog_client.gateway.close_complete and
+                            not window.isVisible(), "catalog gateway and window close", seconds=20)
+        return 0
     window.show()
-    if migration and migration["migrated"] and not args.benchmark_json:
+    if migration and migration["migrated"]:
         QMessageBox.information(window, "Library upgraded",
                                 f"Library upgraded to schema {migration['schema_version']}.\n"
                                 f"Verified backup: {migration['backup_path']}")
     for _ in range(5):
         app.processEvents()
-    if args.benchmark_json:
-        _benchmark_wait(app, lambda: window.model._actionable and window.model._token is not None,
-                        "initial count and first page")
-    if external_launch_ns:
-        startup_ms = (time.time_ns() - int(external_launch_ns)) / 1_000_000
-    else:
-        startup_ms = (time.perf_counter() - started) * 1_000
-    if args.benchmark_json:
-        result = run_benchmark(app, window, startup_ms)
-        args.benchmark_json.parent.mkdir(parents=True, exist_ok=True)
-        args.benchmark_json.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        window.close()
-        _benchmark_wait(app, lambda: window.catalog_client.gateway.close_complete and
-                        not window.isVisible(), "catalog gateway and window close", seconds=20)
-        return 0
     return app.exec()
 
 
