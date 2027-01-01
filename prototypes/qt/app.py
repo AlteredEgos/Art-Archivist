@@ -792,6 +792,8 @@ class MetadataTaxonomyPanel(QWidget):
         self.id_field = "tag_id" if kind == "tag" else "entity_id"
         self.records = []
         self._desired_id = None
+        self._choice_epoch = 0
+        self._initial_list = True
         self.list = QListWidget()
         self.list.setAccessibleName(f"{kind.title()} canonical records")
         self.list.currentItemChanged.connect(self._selected)
@@ -837,8 +839,6 @@ class MetadataTaxonomyPanel(QWidget):
             search.addWidget(self.entity_matches)
             layout.addLayout(search)
             self._entity_keys = None
-            self._entity_choice_epoch = 0
-            self._initial_entity_list = True
         layout.addWidget(self.list, 2)
         layout.addWidget(self.name)
         names = QHBoxLayout()
@@ -886,8 +886,8 @@ class MetadataTaxonomyPanel(QWidget):
 
     def _change_entity_type(self):
         # Invalidate the old type before submitting the asynchronous list read.
-        self._entity_choice_epoch += 1
-        self._initial_entity_list = True
+        self._choice_epoch += 1
+        self._initial_list = True
         self.records = []
         self._entity_keys = None
         with QSignalBlocker(self.list):
@@ -897,9 +897,9 @@ class MetadataTaxonomyPanel(QWidget):
         self.refresh()
 
     def _filter_entities(self):
-        self._entity_choice_epoch += 1
+        self._choice_epoch += 1
         self._desired_id = None
-        self._initial_entity_list = False
+        self._initial_list = False
         if self._entity_keys is not None:
             item = self.list.currentItem()
             identifier = item.data(Qt.ItemDataRole.UserRole) if item else None
@@ -938,15 +938,16 @@ class MetadataTaxonomyPanel(QWidget):
 
     def _render_records(self, identifier, *, filtering=False):
         visible = self.records
-        select_first = self.kind == "tag"
+        # A refresh that lost the chosen UUID must never target a different row.
+        select_first = self._initial_list and identifier is None
+        self._initial_list = False
         if self.kind == "entity":
             query = _entity_search_key(self.entity_search.text())
             if query:
                 visible = [record for record, keys in zip(self.records, self._entity_keys)
                            if any(query in key for key in keys)]
             self.entity_matches.setText(f"{len(visible):,} of {len(self.records):,}" if query else "")
-            select_first = self._initial_entity_list and not query
-            self._initial_entity_list = False
+            select_first = select_first and not query
         assigned = {record[self.id_field] for record in
                     self.editor.asset_metadata["tags" if self.kind == "tag" else "entities"]}
         self.list.blockSignals(True)
@@ -967,9 +968,9 @@ class MetadataTaxonomyPanel(QWidget):
             self._selected()
 
     def _selected(self, *_args):
-        if self.kind == "entity" and _args:
+        if _args:
             # Programmatic list rebuilds block currentItemChanged.
-            self._entity_choice_epoch += 1
+            self._choice_epoch += 1
         self._desired_id = None
         record = self.selected_record()
         self.name.setText(record["name"] if record else "")
@@ -1010,11 +1011,12 @@ class MetadataTaxonomyPanel(QWidget):
                 if reply.status not in ("ok", "completed_no_payload"):
                     self.editor.feedback.setText(reply.message or reply.status)
                     return
+                if after is not None:
+                    after(reply.value if reply.status == "ok" else None)
                 self.editor.refresh()
                 self.editor.changed.emit()
-                self.editor.feedback.setText("Catalog metadata saved.")
-                if after is not None and reply.status == "ok":
-                    after(reply.value)
+                self.editor.feedback.setText("Catalog metadata saved." if reply.status == "ok"
+                                             else reply.message or "Reload catalog state.")
             window._mutate_catalog(function.__name__, args, callback=received)
             return None
         try:
@@ -1028,28 +1030,28 @@ class MetadataTaxonomyPanel(QWidget):
             return None
 
     def create_record(self):
-        if self.kind == "tag":
-            result = self._write(metadata.create_tag, self.name.text(),
-                                 after=lambda record: self.select_id(record[self.id_field]))
-        else:
-            epoch = self._entity_choice_epoch
+        epoch = self._choice_epoch
 
-            def select_created(record):
-                if epoch != self._entity_choice_epoch:
-                    return
+        def select_created(record):
+            if epoch != self._choice_epoch:
+                return
+            if self.kind == "entity" and record is not None:
                 self.entity_search.clear()
-                # The new row may still be in flight. Never leave the previous
-                # entity actionable while waiting for the created UUID.
-                self.list.setCurrentRow(-1)
-                self.select_id(record["entity_id"])
+            # The new row may still be in flight. Clear the previous target
+            # even when the write completed without a usable result.
+            self._initial_list = False
+            self._desired_id = None
+            self.list.setCurrentRow(-1)
+            if record is not None:
+                self.select_id(record[self.id_field])
 
+        if self.kind == "tag":
+            result = self._write(metadata.create_tag, self.name.text(), after=select_created)
+        else:
             result = self._write(metadata.create_entity, self.entity_type.currentText(),
                                  self.name.text(), after=select_created)
-            if result:
-                select_created(result)
-            return
         if result:
-            self.select_id(result[self.id_field])
+            select_created(result)
 
     def select_id(self, identifier: str):
         for row in range(self.list.count()):

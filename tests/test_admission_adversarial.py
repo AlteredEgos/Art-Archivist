@@ -1,5 +1,5 @@
 """Generated-fixture real-process admission races; no personal catalogs."""
-from contextlib import ExitStack, closing, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, contextmanager, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -81,6 +81,21 @@ def race_process(path, registry, pipe, barrier, mode="open", cwd=None, package=N
                 require_command(pipe, "release")
         elif mode == "migration":
             from artarchivist import __main__ as cli
+            # Cumulative offsets inside the existing end-to-end refusal clock.
+            # Include cold imports, parsing, real admission and CLI error handling.
+            offsets = {"imported": time.monotonic_ns() - wall}
+            real_admission = cli.admission_session
+
+            @contextmanager
+            def observed_admission(*args, **kwargs):
+                offsets["entering"] = time.monotonic_ns() - wall
+                try:
+                    with real_admission(*args, **kwargs) as owner:
+                        yield owner
+                except LibraryInUseError:
+                    offsets["refused"] = time.monotonic_ns() - wall
+                    raise
+
             real_initialize = cli.initialize
             def synchronized_initialize(*args, **kwargs):
                 event("owned")
@@ -91,10 +106,14 @@ def race_process(path, registry, pipe, barrier, mode="open", cwd=None, package=N
                 return result
             stdout, stderr = io.StringIO(), io.StringIO()
             with patch.object(cli, "initialize", synchronized_initialize), \
+                    patch.object(cli, "admission_session", observed_admission), \
                     redirect_stdout(stdout), redirect_stderr(stderr):
+                offsets["invoked"] = time.monotonic_ns() - wall
                 status = cli.main(["init", path])
+                offsets["returned"] = time.monotonic_ns() - wall
             if status:
-                event("cli_refused", status=status, error=json.loads(stderr.getvalue())["error"])
+                event("cli_refused", status=status, error=json.loads(stderr.getvalue())["error"],
+                      cli_offsets_ns=offsets)
             else:
                 event("done", status=status, result=json.loads(stdout.getvalue()))
         elif mode == "restore":
@@ -195,6 +214,12 @@ class AdversarialAdmissionTests(unittest.TestCase):
         self.assertGreaterEqual(result["cpu_ns"], 0)
         self.assertLessEqual(result["wall_ns"], 250_000_000,
             f"Timing not accepted: preserve wall/CPU evidence and investigate scheduler stall: {result}")
+        if cli:
+            offsets = result["cli_offsets_ns"]
+            stamps = [0, *(offsets[key] for key in
+                           ("imported", "invoked", "entering", "refused", "returned")),
+                      result["wall_ns"]]
+            self.assertEqual(stamps, sorted(stamps), result)
 
     def probe(self, path=None, **kwargs):
         process, pipe, barrier = self.start(path, **kwargs)
@@ -427,7 +452,9 @@ class AdversarialAdmissionTests(unittest.TestCase):
 
     def test_actual_cli_migration_race_preserves_original_backup(self):
         for reverse in (False, True):
-            with self.subTest(reverse=reverse):
+            with self.subTest(reverse=reverse), ExitStack() as cleanup:
+                # A failed refusal check leaves the owner waiting for initialize.
+                cleanup.callback(self.cleanup_children)
                 legacy = self.root / f"legacy-{reverse}.sqlite3"
                 with closing(sqlite3.connect(legacy)) as db:
                     db.executescript(LEGACY)

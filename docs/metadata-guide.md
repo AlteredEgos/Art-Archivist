@@ -9,8 +9,14 @@ redirect an assignment. Close and reopen the manager to choose another target.
 
 ## Edit the taxonomy
 
-In **Tags**, type a canonical name and choose **Create**. Select an existing tag,
-edit the name, and choose **Rename selected** to keep its ID and assignments.
+In **Tags**, type a canonical name and choose **Create**. The editor selects
+the saved tag when it appears unless you chose another tag while saving.
+While the new tag loads, assignment and editing actions for the previous tag
+are disabled. If no tag is selected after a refresh, select one before editing
+or assigning it.
+
+To rename a tag, select it, edit the name, and choose **Rename selected** to
+keep its ID and assignments.
 Choose a parent or **No parent**, then **Set or clear parent**. A tag can have
 one parent; self/descendant cycles are rejected with an inline message. Changing
 parents does not assign ancestors to artwork.

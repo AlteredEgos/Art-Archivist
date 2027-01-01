@@ -182,6 +182,103 @@ class MetadataUITests(unittest.TestCase):
         self.assertEqual(details["metadata"]["tags"][0]["name"], "Moonlit landscape")
         self.assertEqual(window.model.rowCount(), 2)
 
+    def test_tag_create_waits_for_gallery_record_before_assignment(self):
+        old = metadata.create_tag(self.database, "Forest")
+        window = GalleryWindow(self.database)
+        self.addCleanup(dispose_window_and_wait, window, self.app)
+        wait_for_startup_validation(window)
+        wait_for_initial_generation(window, expected_count=2)
+        asset_id = self.asset_ids[0]
+        row = wait_for_rank(window, asset_id)
+        wait_for_asset_at(window, row, asset_id)
+        window.gallery.setCurrentIndex(window.model.index(row))
+        wait_for_selected_asset(window, asset_id, row=row)
+
+        def create_and_assign(dialog):
+            dialog.show()
+            self.addCleanup(dialog.close)
+            panel = dialog.tags
+            wait_for_gateway_condition(
+                window, lambda: panel.selected_record() == old and panel.assign_button.isEnabled(),
+                description="initial tag selection before creating another tag",
+            )
+            held = []
+            with patch.object(panel, "_publish_records", held.append):
+                panel.name.setText("River")
+                panel.create_button.click()
+                wait_for_gateway_condition(
+                    window, lambda: bool(held) and not window._mutation_pending,
+                    description="tag creation and held taxonomy delivery",
+                )
+            self.assertEqual(dialog.feedback.text(), "Catalog metadata saved.")
+            for button in (panel.assign_button, panel.unassign_button, panel.rename_button,
+                           panel.parent_button, panel.add_alias_button, panel.remove_alias_button):
+                self.assertFalse(button.isEnabled(), button.text())
+            self.assertIsNone(panel.selected_record())
+            records, = held
+            created_id = next(tag["tag_id"] for tag in records if tag["name"] == "River")
+            panel._publish_records(records)
+            self.assertEqual(panel.selected_record()["tag_id"], created_id)
+            self.assertTrue(panel.assign_button.isEnabled())
+            panel.assign_button.click()
+            self.wait_for_gallery_assignment(window, dialog, "tag", created_id)
+            saved = metadata.get_asset_metadata(self.database, asset_id)
+            self.assertEqual([tag["tag_id"] for tag in saved["tags"]], [created_id])
+            return 0
+
+        with patch.object(MetadataEditor, "exec", create_and_assign):
+            window._edit_metadata()
+        self.assertEqual(metadata.get_asset_metadata(self.database, self.asset_ids[1])["tags"], [])
+
+    def test_tag_create_respects_newer_choice_before_reply_or_before_list(self):
+        first = metadata.create_tag(self.database, "Forest")
+        other = metadata.create_tag(self.database, "River")
+        panel = self.editor(self.asset_ids[0]).tags
+        for name, before_reply in (("Sky", True), ("Sun", False)):
+            with self.subTest(before_reply=before_reply):
+                panel.select_id(first["tag_id"])
+                panel.name.setText(name)
+                with patch.object(panel, "_write", return_value=None) as write:
+                    panel.create_button.click()
+                if before_reply:
+                    panel.select_id(other["tag_id"])
+                write.call_args.kwargs["after"](metadata.create_tag(self.database, name))
+                if not before_reply:
+                    panel.select_id(other["tag_id"])
+                panel.refresh()
+                self.assertEqual(panel.selected_record()["tag_id"], other["tag_id"])
+
+    def test_tag_create_missing_uuid_never_falls_back_to_first_row(self):
+        metadata.create_tag(self.database, "Forest")
+        panel = self.editor(self.asset_ids[0]).tags
+        panel.name.setText("Sky")
+        with patch.object(panel, "_write", return_value=None) as write:
+            panel.create_button.click()
+        write.call_args.kwargs["after"](metadata.create_tag(self.database, "Sky"))
+        panel._publish_records(panel.records)
+        self.assertIsNone(panel.selected_record())
+        self.assertFalse(panel.assign_button.isEnabled())
+        panel.refresh()
+        self.assertIsNone(panel.selected_record())
+
+    def test_tag_create_without_result_clears_actions_and_reports_uncertainty(self):
+        metadata.create_tag(self.database, "Forest")
+        editor = self.editor(self.asset_ids[0])
+        editor.show()
+        panel = editor.tags
+        self.assertTrue(panel.assign_button.isEnabled())
+        window = Mock()
+        with patch.object(editor, "catalog_window", window):
+            panel.name.setText("River")
+            panel.create_button.click()
+            callback = window._mutate_catalog.call_args.kwargs["callback"]
+            callback(CatalogReply(1, RequestClass.MUTATION, 0, "completed_no_payload",
+                                  message="Result unavailable. Reload catalog state."))
+        self.assertIn("Reload catalog state", editor.feedback.text())
+        panel.refresh()
+        self.assertIsNone(panel.selected_record())
+        self.assertFalse(panel.assign_button.isEnabled())
+
     def test_find_entity_filters_loaded_names_without_retargeting_or_writing(self):
         metadata.create_entity(self.database, "Character", "Amber")
         mira = metadata.create_entity(self.database, "Character", "Mira")["entity_id"]
