@@ -92,6 +92,7 @@ class GalleryQuery:
     collection_id: str | None = None
     order: GalleryOrder = GalleryOrder.LIBRARY
     character: CharacterFilter = CharacterFilter.ALL
+    second_entity_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.state is not None and (type(self.state) is not str or self.state not in REVIEW_STATES):
@@ -99,10 +100,15 @@ class GalleryQuery:
         if self.media_type is not None and (type(self.media_type) is not str
                                             or self.media_type not in MEDIA_TYPES):
             raise ValueError("Unknown gallery media type")
-        for name in ("source_id", "tag_id", "entity_id", "collection_id"):
+        for name in ("source_id", "tag_id", "entity_id", "second_entity_id", "collection_id"):
             _optional_text(getattr(self, name), name, 256)
             if getattr(self, name) == "":
                 raise ValueError(f"{name} cannot be empty")
+        if self.second_entity_id is not None:
+            if self.entity_id is None:
+                raise ValueError("Choose the first entity before adding a second")
+            if self.second_entity_id == self.entity_id:
+                raise ValueError("Choose two different entities")
         _optional_text(self.duplicate_digest, "duplicate digest", 256)
         if self.duplicate_digest == "":
             raise ValueError("Duplicate digest cannot be empty")
@@ -127,7 +133,7 @@ class GalleryQuery:
     def with_facets(self, **changes: Any) -> GalleryQuery:
         """Apply selected facet changes; an untouched duplicate digest persists."""
         allowed = {"state", "source_id", "media_type", "tag_id", "entity_id", "rating",
-                   "favorite", "character", "path_text", "duplicate_digest"}
+                   "second_entity_id", "favorite", "character", "path_text", "duplicate_digest"}
         if not set(changes) <= allowed:
             raise ValueError("Unknown or base-view gallery facet")
         return replace(self, **changes)
@@ -276,9 +282,11 @@ def compile_query(query: GalleryQuery) -> CompiledQuery:
     if query.tag_id is not None:
         clauses.append("EXISTS (SELECT 1 FROM asset_tags AS at WHERE at.asset_id=assets.asset_id AND at.tag_id=?)")
         params.append(query.tag_id)
-    if query.entity_id is not None:
-        clauses.append("EXISTS (SELECT 1 FROM asset_entities AS ae WHERE ae.asset_id=assets.asset_id AND ae.entity_id=?)")
-        params.append(query.entity_id)
+    for entity_id in (query.entity_id, query.second_entity_id):
+        if entity_id is not None:
+            clauses.append("EXISTS (SELECT 1 FROM asset_entities AS ae "
+                           "WHERE ae.asset_id=assets.asset_id AND ae.entity_id=?)")
+            params.append(entity_id)
     if query.character is not CharacterFilter.ALL:
         # Start with this asset's assignments, independent of the entity picker.
         characters = ("SELECT 1 FROM asset_entities AS ae "
@@ -312,6 +320,7 @@ def _validate_selected(db: sqlite3.Connection, query: GalleryQuery) -> None:
         ("sources", "source_id", query.source_id, "source"),
         ("tags", "tag_id", query.tag_id, "tag"),
         ("entities", "entity_id", query.entity_id, "entity"),
+        ("entities", "entity_id", query.second_entity_id, "second entity"),
         ("collections", "collection_id", query.collection_id, "collection"),
     ):
         if value is not None and db.execute(

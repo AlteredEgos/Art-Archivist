@@ -572,6 +572,133 @@ class GalleryFilterWindowTests(unittest.TestCase):
         self.assertIsNone(scope.currentData())
         self.assertIsNone(picker.selected_id)
 
+    def test_paired_entity_alias_intersection_is_a_draft_and_preserves_favorites(self):
+        window = self.window
+        model, picker = window.model, window.gallery_entity_picker
+        self.until(lambda: model._actionable)
+        robin, aster, mira = [metadata.create_entity(self.database, "Character", name)["entity_id"]
+                              for name in ("Robin", "Aster", "Mira")]
+        metadata.add_entity_alias(self.database, robin, "Redwing")
+        for index, credits in enumerate(((robin,), (aster,), (robin, aster, mira), (robin, aster))):
+            for entity in credits:
+                metadata.assign_entity(self.database, f"generated-{index:04}", entity)
+        with connect(self.database) as db:
+            db.execute("UPDATE assets SET favorite=1 WHERE asset_id < 'generated-0003'")
+        favorites = window.favorite_filter_box
+        favorites.setCurrentIndex(favorites.findData(curation.FavoriteFilter.FAVORITES))
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model.rowCount() == 3)
+        window.gallery.setCurrentIndex(model.index(0))
+        self.until(lambda: window._selected_asset() is not None)
+        self.assertEqual(window._selected_asset()["asset_id"], "generated-0000")
+        generation = model._generation
+        self.assertFalse(window.add_entity_button.isEnabled())
+        picker.text.setText("Redw")
+        self.until(lambda: not picker._loading and picker.results.count() == 1)
+        QTest.keyClick(picker.text, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, robin)
+        self.assertTrue(window.add_entity_button.isEnabled())
+        QTest.keyClick(window.add_entity_button, Qt.Key.Key_Space)
+        self.assertIsNone(picker.selected_id)
+        self.assertEqual(picker.text.text(), "")
+        self.assertIs(window.focusWidget(), picker.text)
+        self.assertEqual(window.required_entity_label.textFormat(), Qt.TextFormat.PlainText)
+        self.assertIn("Robin · Character", window.required_entity_label.text())
+        picker.text.setText("Ast")
+        self.until(lambda: not picker._loading and picker.results.count() == 1)
+        QTest.keyClick(picker.text, Qt.Key.Key_Return)
+        self.assertEqual(picker.selected_id, aster)
+        self.assertFalse(window.add_entity_button.isEnabled())
+        self.assertEqual(model._generation, generation)
+        self.assertEqual(model.rowCount(), 3)
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._generation > generation)
+        self.assertEqual((model._query.entity_id, model._query.second_entity_id), (robin, aster))
+        self.assertEqual(model.rowCount(), 1)
+        self.assertEqual(model.asset_at(0)["asset_id"], "generated-0002")
+        self.assertFalse(window.gallery.currentIndex().isValid())
+        self.assertIsNone(window._selected_asset())
+
+        applied = model._query
+        picker.set_choice("deleted-entity", "Gone · Character")
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and "StaleFilter" in model.last_filter_error)
+        self.assertEqual(model._query, applied)
+        self.assertEqual(picker.selected_id, "deleted-entity")
+        self.assertIn("draft retained", window.filter_feedback.text())
+        generation = model._generation
+        model.refresh()
+        self.until(lambda: model._generation > generation and model._actionable)
+        self.assertEqual(model._query, applied)
+        self.assertEqual(model.rowCount(), 1)
+        self.assertEqual(model.asset_at(0)["asset_id"], "generated-0002")
+        window.clear_filters_button.click()
+        self.until(lambda: model._actionable and model._query == GalleryQuery())
+        self.assertEqual(model.rowCount(), 300)
+        self.assertIsNone(picker.selected_id)
+        self.assertNotIn("Robin", window.required_entity_label.text())
+        self.assertEqual(window._candidate_from_draft(), GalleryQuery())
+
+    def test_paired_entity_long_labels_keep_plain_names_and_clear_hints(self):
+        window, picker = self.window, self.window.gallery_entity_picker
+        self.until(lambda: window.model._actionable)
+        name = "<b>Robin</b> " + "long " * 45
+        picker.set_choice("first", name + "· Character", lookup_text="Redwing")
+        window.add_entity_button.click()
+        picker.set_choice("second", name + "· Artist", lookup_text="Bluewing")
+        self.assertIn(name, window.required_entity_label.text())
+        self.assertIn(name, window.remove_entity_button.accessibleDescription())
+        for control, kind in ((window.required_entity_label, "Character"), (picker.text, "Artist")):
+            self.assertIn("&lt;b&gt;Robin&lt;/b&gt;", control.toolTip())
+            self.assertIn(kind, control.toolTip())
+        picker.text.setText("new draft")
+        self.assertFalse(picker.text.toolTip())
+        window.remove_entity_button.click()
+        self.assertFalse(window.required_entity_label.toolTip())
+        self.assertFalse(window.remove_entity_button.accessibleDescription())
+
+    def test_paired_entity_refuses_duplicate_and_unresolved_choices_and_clears_independently(self):
+        window = self.window
+        model, picker = window.model, window.gallery_entity_picker
+        self.until(lambda: model._actionable)
+        character, artist = [metadata.create_entity(self.database, kind, "Robin")["entity_id"]
+                             for kind in ("Character", "Artist")]
+        for index, credits in enumerate(((character,), (artist,), (character, artist))):
+            for entity in credits:
+                metadata.assign_entity(self.database, f"generated-{index:04}", entity)
+        picker.set_choice(character, "Robin · Character")
+        window.add_entity_button.click()
+        generation = model._generation
+        picker.set_choice(character, "Robin · Character")
+        window.apply_filters_button.click()
+        self.assertEqual(model._generation, generation)
+        self.assertIn("two different entities", window.filter_feedback.text())
+        picker.text.setText("Rob")
+        self.until(lambda: not picker._loading and picker.results.count() == 2)
+        window.apply_filters_button.click()
+        self.assertEqual(model._generation, generation)
+        self.assertEqual(model._query, GalleryQuery())
+        picker.clear_button.click()
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._generation > generation)
+        self.assertEqual((model._query.entity_id, model._query.second_entity_id), (character, None))
+        self.assertEqual(model.rowCount(), 2)
+        picker.set_choice(artist, "Robin · Artist")
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.second_entity_id == artist)
+        self.assertEqual(model._query.entity_id, character)
+        self.assertEqual(model.rowCount(), 1)
+        self.assertEqual(model.asset_at(0)["asset_id"], "generated-0002")
+        window.remove_entity_button.click()
+        self.assertEqual(picker.selected_id, artist)
+        self.assertTrue(window.add_entity_button.isEnabled())
+        self.assertEqual(model.rowCount(), 1)
+        window.apply_filters_button.click()
+        self.until(lambda: model._actionable and model._query.entity_id == artist)
+        self.assertIsNone(model._query.second_entity_id)
+        self.assertEqual([model.asset_at(i)["asset_id"] for i in range(model.rowCount())],
+                         ["generated-0001", "generated-0002"])
+
     def test_taxonomy_lookup_replaces_sixty_four_rows_and_keyboard_return_applies(self):
         self.until(lambda: self.window.model._actionable)
         with connect(self.database) as db:

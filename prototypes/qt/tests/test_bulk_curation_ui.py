@@ -366,6 +366,9 @@ class BulkCurationUITests(unittest.TestCase):
 
     def test_displayed_revision_is_captured_and_explicit_reload_keeps_ids_choices(self):
         self.select('alpha', 'beta')
+        # Finish the selection's detail read before the external edit. Otherwise
+        # its stale-view refresh can cancel the preview before revision validation.
+        wait_for_selected_asset(self.window, 'alpha')
         with catalog.connect(self.db) as db: db.execute("UPDATE assets SET workflow_state='reviewed' WHERE asset_id='beta'")
         editor = self.window.edit_bulk_curation()
         editor.rating_box.setCurrentIndex(editor.rating_box.findData(3))
