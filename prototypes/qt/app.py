@@ -41,7 +41,8 @@ from PySide6.QtCore import (
     Signal,
     qVersion,
 )
-from PySide6.QtGui import (QColor, QDragEnterEvent, QDropEvent, QIcon, QKeyEvent,
+from PySide6.QtGui import (QAccessible, QAccessibleAnnouncementEvent, QColor,
+                           QDragEnterEvent, QDropEvent, QIcon, QKeyEvent,
                            QKeySequence, QPainter, QPixmap, QImage, QShortcut)
 from PySide6.QtWidgets import (
     QApplication,
@@ -2443,6 +2444,7 @@ class GalleryView(QListView):
     inspectRequested = Signal()
     filesPreviewed = Signal(list)
     boundaryRequested = Signal(int)
+    boundaryDismissed = Signal()
     navigationInterrupted = Signal()
 
     def __init__(self, parent=None):
@@ -2456,6 +2458,7 @@ class GalleryView(QListView):
         self.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.setAcceptDrops(True)
         self.setAccessibleName("Asset gallery")
+        self.boundary_blocked = False
         self._jump_target = None
         self._resize_anchor = None
         self._resize_restore_active = False
@@ -2574,8 +2577,16 @@ class GalleryView(QListView):
         super().focusOutEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent):
-        self.navigationInterrupted.emit()
         self._cancel_resize_anchor()
+        # The old row still owns focus during a jump. Never interpret a fast
+        # follow-up action (including a shifted digit) as cancellation plus edit.
+        if self.boundary_blocked and event.key() == Qt.Key.Key_Escape:
+            self.boundaryDismissed.emit()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown,
+                           Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.navigationInterrupted.emit()
         if (event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End)
                 and event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)):
             model = self.model()
@@ -2588,7 +2599,8 @@ class GalleryView(QListView):
                     event.accept()
                     return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.inspectRequested.emit()
+            if not self.boundary_blocked:
+                self.inspectRequested.emit()
             event.accept()
             return
         # Use the typed digit so layouts that need Shift still work. A command
@@ -2599,7 +2611,7 @@ class GalleryView(QListView):
         allowed = (keys.NoModifier, keys.ShiftModifier, keys.KeypadModifier,
                    keys.ShiftModifier | keys.KeypadModifier)
         if len(text) == 1 and text in "123456" and event.modifiers() in allowed:
-            if not event.isAutoRepeat():
+            if not self.boundary_blocked and not event.isAutoRepeat():
                 self.reviewRequested.emit(REVIEW_STATES[int(text) - 1])
             event.accept()
             return
@@ -3266,6 +3278,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         selection_model.clearRequested.connect(self._explicit_gallery_clear)
         self._pending_boundary = None
         self.gallery.boundaryRequested.connect(self._request_boundary)
+        self.gallery.boundaryDismissed.connect(self._dismiss_boundary)
         self.gallery.navigationInterrupted.connect(self._cancel_boundary)
         for bar in (self.gallery.horizontalScrollBar(), self.gallery.verticalScrollBar()):
             bar.actionTriggered.connect(self._cancel_boundary)
@@ -3674,6 +3687,10 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                         self.collection_box)
         for first, second in zip(filter_order, filter_order[1:]):
             QWidget.setTabOrder(first, second)
+        self.boundary_status = QLabel()
+        self.boundary_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.boundary_status.hide()
+        self.statusBar().addPermanentWidget(self.boundary_status)
         self.statusBar().showMessage(f"{self.model.rowCount():,} assets")
         if self._admission_owner is not None:
             self._admission_owner.claim_coordinator()
@@ -3907,6 +3924,27 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
 
     def _cancel_boundary(self, *_args):
         self._pending_boundary = None
+        if self.gallery.boundary_blocked:
+            self._boundary_notice("")
+
+    def _boundary_notice(self, message):
+        self.gallery.boundary_blocked = bool(message)
+        self.boundary_status.setText(message)
+        self.boundary_status.setVisible(bool(message))
+        self.gallery.setAccessibleDescription(message)
+        if message:
+            QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(self.gallery, message))
+
+    def _dismiss_boundary(self):
+        self._cancel_boundary()
+        # A failed page read can invalidate the old detail. Recheck the
+        # retained selection before offering inspection again.
+        if self._selected_asset() is None:
+            self._show_detail(self.gallery.currentIndex())
+
+    def _boundary_unavailable(self):
+        self._pending_boundary = None
+        self._boundary_notice("Jump unavailable. Escape keeps the current selection. Reapply filters to reload.")
 
     def _request_boundary(self, row):
         model = self.model
@@ -3915,16 +3953,19 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             return
         page = row // model.page_size
         if page in model._failed_pages:
+            self._boundary_unavailable()
             return
         # Supersede older asynchronous selection restores without clearing
         # the user's current selection or its detail while we wait.
         self._selection_changed()
         self._pending_boundary = (model._generation, page, model._token, self._selection_epoch, row)
+        target = "first" if row == 0 else "last"
+        self._boundary_notice(f"Loading {target} artwork. Review keys and Enter paused. Escape cancels.")
         model.request_page(page)
 
     def _discard_boundary(self, generation, page):
         if self._pending_boundary is not None and self._pending_boundary[:2] == (generation, page):
-            self._cancel_boundary()
+            self._boundary_unavailable()
 
     def _finish_boundary(self, generation, page):
         pending = self._pending_boundary
@@ -3939,6 +3980,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             return
         asset = model.loaded_asset_at(row, request_missing=False)
         if asset is None or not asset.get("targetable"):
+            self._boundary_unavailable()
             return
         index = model.index(row)
         self.gallery.selectionModel().setCurrentIndex(index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
