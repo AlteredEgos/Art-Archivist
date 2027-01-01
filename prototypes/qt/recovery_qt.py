@@ -16,6 +16,12 @@ from artarchivist.recovery import (backup_metadata, enable_reviewed_source,
                                    review_restored_sources, _source_roots)
 
 
+_RESTORED_CACHE_NOTICE = (
+    "On Linux, if another catalog in your account owns the thumbnail cache for this library UUID, "
+    "the restored copy cannot generate new thumbnails even after you enable its sources."
+)
+
+
 def _identity(path: Path) -> tuple[int, int]:
     info = path.stat()
     return info.st_dev, info.st_ino
@@ -276,6 +282,8 @@ class RecoveryDialog(QDialog):
         if operation == "restore":
             lines.extend((f"New catalog: {value.get('catalog', 'see selected target')}",
                           "Restore remains browse-only. Explicitly open the new catalog to review its roots."))
+            if catalog.get("identity_status") == "stored":
+                lines.append(_RESTORED_CACHE_NOTICE)
         return "\n".join(lines)
 
     def _cleanup_warning(self, message):
@@ -326,7 +334,8 @@ class RecoveryDialog(QDialog):
             return
         answer = QMessageBox.question(self, "Restore library identity",
             "Modern backups preserve their library UUID. Legacy schema-6 backups have no library "
-            "identity; each restore assigns a fresh UUID. The new catalog remains browse-only. Continue?",
+            "identity; each restore assigns a fresh UUID. The new catalog remains browse-only.\n\n"
+            f"{_RESTORED_CACHE_NOTICE}\n\nContinue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return

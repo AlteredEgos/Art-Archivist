@@ -3550,6 +3550,12 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         side_layout = QVBoxLayout(side)
         side_layout.addWidget(self.character_summary)
         side_layout.addWidget(self.detail, 3)
+        self.restore_hold_label = QLabel(
+            "This restored catalog is browse-only. Use Metadata recovery to review the stored roots."
+        )
+        self.restore_hold_label.setWordWrap(True)
+        self.restore_hold_label.hide()
+        side_layout.addWidget(self.restore_hold_label)
         self.inspect_button = QPushButton("Inspect full image…")
         self.inspect_button.setAccessibleName("Inspect selected original image")
         self.inspect_button.clicked.connect(self.inspect_selected)
@@ -4620,6 +4626,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
 
     def _update_external_controls(self, *_args):
         super()._update_external_controls(*_args)
+        # Startup blocks access conservatively until the catalog marker is known.
+        self.restore_hold_label.setVisible(self._startup_validated and self._restore_pending)
         try:
             asset = self._selected_asset()
             reason = generation_refusal(asset) if asset is not None else None
@@ -4628,8 +4636,8 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         if reason or self._restore_pending:
             self.open_external_button.setEnabled(False)
             self.open_folder_button.setEnabled(False)
-            if self.external_worker is None and not self._closing:
-                self.external_feedback.setText(reason or "Restored catalog is browse-only until root review")
+            if reason and self.external_worker is None and not self._closing:
+                self.external_feedback.setText(reason)
 
     def view_cached_selected(self):
         if self._closing:
