@@ -163,6 +163,19 @@ def run_gallery_filter_smoke(app, window_type, catalog: Path,
                 if labels() != ["alpha.png", "bravo.jpg", "charlie.png"]:
                     raise AssertionError("Clear did not restore the complete library")
 
+                previous = model._generation
+                window.metadata_search_box.setText("GHT stu")
+                window.metadata_search_box.returnPressed.emit()
+                _wait(app, lambda: model._generation > previous and model._actionable and
+                      model._query == GalleryQuery(metadata_text="GHT stu"),
+                      "metadata alias substring publication")
+                if labels() != ["alpha.png", "bravo.jpg"] or window.source_box.currentData() is not None:
+                    raise AssertionError("Metadata text changed direct matches or the scan target")
+                previous = model._generation
+                window.clear_filters_button.click()
+                _wait(app, lambda: model._generation > previous and model._actionable and
+                      model._query == GalleryQuery(), "clear metadata text")
+
                 entity.set_choice(character_id, "Phoenix · Character", lookup_text="Phoenix")
                 window.add_entity_button.click()
                 entity.text.setText("Phoenix")
@@ -206,8 +219,8 @@ def run_gallery_filter_smoke(app, window_type, catalog: Path,
         window.close()
         _wait(app, lambda: window.catalog_client.gateway.close_complete and
               not window.isVisible(), "actual gateway and window close", seconds=15)
-    return {"schema": "artarchivist.gallery-filter-smoke.v2", "status": "passed",
-            "paired_entity_matches": 1,
+    return {"schema": "artarchivist.gallery-filter-smoke.v3", "status": "passed",
+            "paired_entity_matches": 1, "metadata_text_matches": 2,
             "bounded_first_page": 64, "bounded_more_page": 4,
             "composed_matches": 1, "clear_matches": 3, "prior_matches": 2,
             "stale_refused": True, "source_io_calls": 0, "close_complete": True}
