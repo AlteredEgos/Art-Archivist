@@ -69,6 +69,7 @@ class LibraryIdentityUiTests(unittest.TestCase):
         text = RecoveryDialog._format_result('restore', assigned)
         self.assertIn(self.library_id, text)
         self.assertIn('legacy package had no identity to preserve', text)
+        self.assertNotIn('new thumbnails', text)
         self.assertIn('Destination schema: 8', text)
         for package, schema in ((2, 7), (3, 8)):
             with self.subTest(package=package):
@@ -82,6 +83,9 @@ class LibraryIdentityUiTests(unittest.TestCase):
                 self.assertIn(self.library_id, text)
                 self.assertIn('Stored library UUID preserved exactly', text)
                 self.assertIn('browse-only', text)
+                self.assertIn('Linux', text)
+                self.assertIn('new thumbnails', text)
+                self.assertIn('another catalog', text)
 
     def test_restore_confirmation_discloses_legacy_assignment_and_defaults_to_no(self):
         dialog = self.dialog()
@@ -95,6 +99,7 @@ class LibraryIdentityUiTests(unittest.TestCase):
             text = confirm.call_args.args[2]
             self.assertIn('each restore assigns a fresh UUID', text)
             self.assertIn('Modern backups preserve their library UUID', text)
+            self.assertIn('new thumbnails', text)
             self.assertEqual(confirm.call_args.args[-1], QMessageBox.StandardButton.No)
             start.assert_not_called()
             confirm.return_value = QMessageBox.StandardButton.Yes

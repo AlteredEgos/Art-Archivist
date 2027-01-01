@@ -20,11 +20,12 @@ from artarchivist.catalog import (RESTORE_PENDING_APPLICATION_ID, initialize, in
                                   restored_root_review_detail)
 from artarchivist.recovery import RecoveryError, backup_metadata, restore_metadata
 from artarchivist.recovery_storage import private_local_parent
-from artarchivist.sources import add_source
+from artarchivist.sources import add_source, scan_sources
 from prototypes.qt.preview import PreviewLimits, _decode_original
 from prototypes.qt.recovery_qt import RecoveryDialog, _identity
 from prototypes.qt.app import AssetModel, GalleryWindow
-from prototypes.qt.tests.gallery_wait import close_window_and_wait, wait_for_startup_validation
+from prototypes.qt.tests.gallery_wait import (close_window_and_wait, wait_for_initial_generation,
+                                                wait_for_selected_asset, wait_for_startup_validation)
 
 
 class _Sender:
@@ -135,6 +136,66 @@ class RecoveryUiTests(unittest.TestCase):
         restored_dialog.activate()
         self.assertIn("durable relink review", restored_dialog.status.text())
         self.assertFalse(restored_dialog.report.toPlainText().find("artarchivist:restored-root-review") >= 0)
+
+    def _open_single_asset_gallery(self, database):
+        window = GalleryWindow(database, enable_thumbnails=False,
+                               cache_root=self.root / "cache",
+                               private_root=self.root / "private")
+        self.addCleanup(close_window_and_wait, window, self.app, timeout_ms=10_000)
+        self.assertNotIn("browse-only", window.external_feedback.text())
+        self.assertTrue(window.restore_hold_label.isHidden())
+        window.show()
+        wait_for_startup_validation(window)
+        wait_for_initial_generation(window, expected_count=1)
+        asset_id = window.model.loaded_asset_at(0)["asset_id"]
+        window.gallery.setCurrentIndex(window.model.index(0, 0))
+        wait_for_selected_asset(window, asset_id, row=0)
+        return window
+
+    def test_active_gallery_never_reports_a_restore_hold_during_startup(self):
+        window = self._open_single_asset_gallery(self.database)
+        self.assertFalse(window._restore_pending)
+        self.assertNotIn("browse-only", window.external_feedback.text())
+        self.assertTrue(window.restore_hold_label.isHidden())
+        self.assertTrue(window.inspect_button.isEnabled())
+        feedback = "External action refused: generated refusal"
+        window.external_feedback.setText(feedback)
+        window._update_external_controls()
+        self.assertEqual(window.external_feedback.text(), feedback)
+
+    def test_gallery_restore_hold_tracks_validated_marker_through_root_review(self):
+        self.database = self.root / "linked.sqlite3"
+        initialize(self.database)
+        source = add_source(self.database, self.media.parent)
+        for _ in range(2):
+            scan_sources(self.database, source_id=source["source_id"], quiet_seconds=0)
+        self._mark_restore_pending()
+        window = self._open_single_asset_gallery(self.restored)
+        self.assertTrue(window._restore_pending)
+        self.assertFalse(window.restore_hold_label.isHidden())
+        self.assertIn("browse-only", window.restore_hold_label.text())
+        self.assertNotIn("browse-only", window.external_feedback.text())
+        self.assertFalse(window.inspect_button.isEnabled())
+        self.assertFalse(window.open_external_button.isEnabled())
+        self.assertFalse(window.open_folder_button.isEnabled())
+
+        dialog = window.open_recovery()
+        self.assertIsNotNone(dialog)
+        dialog.load_mapping()
+        self.assertTrue(self._spin(lambda: dialog.worker is None))
+        self.assertIsNotNone(dialog.mapping, dialog.report.toPlainText())
+        self.assertEqual(dialog.mapping["state"], "restore_pending")
+        self.assertEqual(dialog.mapping["standalone_assets"], 0)
+        self.assertEqual([row["source_id"] for row in dialog.mapping["sources"]],
+                         [source["source_id"]])
+        with patch("prototypes.qt.recovery_qt.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Yes):
+            dialog.activate()
+        self.assertTrue(self._spin(lambda: dialog.worker is None))
+        self.assertFalse(window._restore_pending, dialog.report.toPlainText())
+        self.assertTrue(window.restore_hold_label.isHidden())
+        self.assertNotIn("browse-only", window.external_feedback.text())
+        dialog.close()
 
     def test_linked_root_review_leaves_hold_and_sources_disabled(self):
         self.database.unlink()

@@ -75,6 +75,13 @@ browse-only marker; all sources remain disabled. Reload that list and use
 review or enable action scans media. A catalog with standalone assets stays
 browse-only until a later durable relink workflow is available.
 
+Modern backups preserve the library UUID. On Linux, if another catalog already
+owns the thumbnail cache for that UUID in your account, the restored copy
+cannot generate new thumbnails. Reviewing roots and enabling sources does
+not transfer that cache. After enabling a verified source, use **Inspect full
+image…** to view an available original. See [managed thumbnail
+admission](../../docs/linux-background-preparation.md#managed-writes-and-reads).
+
 This initial storage adapter accepts only verified local PCIe NVMe storage on
 Linux and refuses unsupported systems or locations. Older application builds
 may ignore the restored catalog's safety marker; keep pending catalogs in the
