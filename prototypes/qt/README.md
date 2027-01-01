@@ -133,11 +133,22 @@ python -m benchmarks.gallery_fixture /tmp/artarchivist-fictional-gallery
    New, Needs Review, Reviewed, Organized, Ignored, and Error. Keypad digits
    and digits typed with Shift work too. Holding a key sends one review command.
    Ctrl, Alt, and Meta shortcuts do not change review state. Choose draft workflow-state,
-   media-type, rating, favorite, literal path/filename, canonical tag, entity,
+   media-type, rating, favorite, path/filename, metadata text, tag, entity,
    or gallery-source facets, then choose **Apply filters** once. Active facets
-   compose with AND, so each one narrows the same gallery view. The path field
-   matches literal path or filename text; it does not search titles or
-   descriptions and does not add a general-purpose query language.
+   compose with AND, so each one narrows the same gallery view.
+
+   Press **Ctrl+F** for literal path or filename text, then **Tab** to reach
+   **Metadata**. Type part of an assigned tag or entity name or alias and press
+   **Enter** to apply all drafts. For example, `fox` can find an artwork tagged
+   `Red fox` and another credited to a Character with the alias `Foxglove`.
+   An artwork appears once even if several names match. Use the pickers below
+   to require specific tags or entities.
+
+   Metadata matches across all entity types, ignores case and collapses repeated
+   spaces. The entire phrase is literal, including `%` and `_`. Enter up to 512
+   characters. Only direct assignments count. Parent tags, descriptions and
+   filenames are outside the metadata field. Results use the catalog even when
+   the artwork is offline.
 6. For tag, entity, and gallery-source pickers, type to find a catalog choice
    and select its canonical result; a tag alias resolves to its canonical tag,
    and an entity with a shared name is distinguished by its category.

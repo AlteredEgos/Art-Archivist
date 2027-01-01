@@ -218,6 +218,7 @@ class AssetModel(QAbstractListModel):
         self._second_entity_filter: str | None = None
         self._character_filter = CharacterFilter.ALL
         self._search: str = ""
+        self._metadata_search = ""
         self._duplicate_hash: str | None = None
         self._collection_id: str | None = None
         self._rating_filter = RatingFilter()
@@ -247,7 +248,7 @@ class AssetModel(QAbstractListModel):
         return bool(self._filter or self._source_filter or self._type_filter
                     or self._tag_filter or self._entity_filter or self._second_entity_filter
                     or self._character_filter is not CharacterFilter.ALL
-                    or self._search or self._duplicate_hash
+                    or self._search or self._metadata_search or self._duplicate_hash
                     or self._rating_filter.mode != RatingMode.ALL
                     or self._favorite_filter != FavoriteFilter.ALL)
 
@@ -451,6 +452,7 @@ class AssetModel(QAbstractListModel):
         self._character_filter = query.character
         self._rating_filter, self._favorite_filter = query.rating, query.favorite
         self._search, self._duplicate_hash = query.path_text, query.duplicate_digest
+        self._metadata_search = query.metadata_text
         if query.collection_id is None:
             self._library_order = query.order
 
@@ -497,6 +499,7 @@ class AssetModel(QAbstractListModel):
                 rating=self._rating_filter,
                 character=self._character_filter,
                 favorite=self._favorite_filter, path_text=self._search,
+                metadata_text=self._metadata_search,
                 duplicate_digest=self._duplicate_hash,
                 collection_id=self._collection_id,
                 order=(GalleryOrder.MANUAL_COLLECTION if self._collection_id is not None
@@ -3366,6 +3369,16 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.search_box.setAccessibleName("Literal path or filename filter")
         self.search_box.textChanged.connect(self._draft_edited)
         self.search_box.textChanged.connect(self._update_collection_controls)
+        self.metadata_search_box = QLineEdit()
+        self.metadata_search_box.setPlaceholderText("Tag or entity name or alias")
+        self.metadata_search_box.setAccessibleName("Assigned tag or entity text filter")
+        hint = ("Find text anywhere in the names and aliases of assigned tags and entities. "
+                "Press Enter to apply all filters.")
+        self.metadata_search_box.setAccessibleDescription(hint)
+        self.metadata_search_box.setToolTip(hint)
+        self.metadata_search_box.setClearButtonEnabled(True)
+        self.metadata_search_box.returnPressed.connect(self._apply_gallery_filters)
+        self.metadata_search_box.textChanged.connect(self._draft_edited)
         self.apply_filters_button = QPushButton("Apply filters")
         self.apply_filters_button.setObjectName("applyGalleryFilters")
         self.apply_filters_button.clicked.connect(self._apply_gallery_filters)
@@ -3474,6 +3487,10 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         filters_row.addWidget(self.filter_box)
         filters_row.addWidget(self.type_box)
         filters_row.addWidget(self.search_box, 2)
+        metadata_label = QLabel("Metadata")
+        metadata_label.setBuddy(self.metadata_search_box)
+        filters_row.addWidget(metadata_label)
+        filters_row.addWidget(self.metadata_search_box, 2)
         filters_row.addWidget(QLabel("Thumbnail size"))
         filters_row.addWidget(self.size_box)
         curation_filters_row = QHBoxLayout()
@@ -3672,7 +3689,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         self.model.modelReset.connect(self._model_reset_finished)
         self._focus_path_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self._focus_path_shortcut.activated.connect(self.search_box.setFocus)
-        filter_order = (self.filter_box, self.type_box, self.search_box,
+        filter_order = (self.filter_box, self.type_box, self.search_box, self.metadata_search_box,
                         self.rating_filter_box, self.favorite_filter_box,
                         self.sort_box,
                         self.gallery_source_picker.text, self.gallery_source_picker.browse,
@@ -3876,6 +3893,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
             rating=self.rating_filter_box.currentData(),
             favorite=self.favorite_filter_box.currentData(),
             path_text=self.search_box.text(),
+            metadata_text=self.metadata_search_box.text(),
             duplicate_digest=(self._draft_duplicate_digest if self._duplicate_draft_touched
                               else self.model._query.duplicate_digest),
             collection_id=collection_id,
@@ -3915,6 +3933,7 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                     self.favorite_filter_box, self.character_filter_box):
             box.setCurrentIndex(0)
         self.search_box.clear()
+        self.metadata_search_box.clear()
         self._remove_entity_filter()
         for picker in (self.gallery_source_picker, self.gallery_tag_picker,
                        self.gallery_entity_picker):
