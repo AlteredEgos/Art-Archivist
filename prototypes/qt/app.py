@@ -2592,7 +2592,8 @@ class GalleryView(QListView):
             model = self.model()
             if isinstance(model, AssetModel) and model.read_mode == "async" and model.rowCount():
                 row = 0 if event.key() == Qt.Key.Key_Home else model.rowCount() - 1
-                if model.loaded_asset_at(row, request_missing=False) is None:
+                asset = model.loaded_asset_at(row, request_missing=False)
+                if asset is None or not asset.get("targetable"):
                     # Qt cannot move focus to a disabled placeholder. Leave the
                     # current selection intact until the requested page arrives.
                     self.boundaryRequested.emit(row)
@@ -3952,7 +3953,9 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
                 or model._token is None or not self.gallery.hasFocus()):
             return
         page = row // model.page_size
-        if page in model._failed_pages:
+        # A cached page can contain a disabled overflow row. Requesting the
+        # page again would never publish a new result or complete the jump.
+        if page in model._failed_pages or page in model._cache:
             self._boundary_unavailable()
             return
         # Supersede older asynchronous selection restores without clearing

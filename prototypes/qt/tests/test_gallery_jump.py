@@ -266,6 +266,19 @@ class FilteredKeyboardJumpTests(GalleryJumpFixture):
                               previous_generation=generation, state='reviewed')
         self.assertEqual(self.review_record(first['asset_id']), ('reviewed', original[1] + 1))
 
+    def test_repeated_end_cannot_fall_back_from_a_cached_disabled_last_row(self):
+        # The query marks overflow rows unavailable even after the page loads.
+        self.model.request_page(766 // self.model.page_size)
+        self.until(lambda: self.model.loaded_asset_at(766, request_missing=False) is not None)
+        self.model.loaded_asset_at(766).update(overflow=True, targetable=False)
+        for _ in range(2):
+            QTest.keyClick(self.view, Qt.Key.Key_End)
+            self.assert_selected(0)
+            self.assert_jump_notice()
+        QTest.keyClick(self.view, Qt.Key.Key_3)
+        self.assertFalse(self.window._mutation_pending)
+        self.assert_jump_notice()
+
     def test_home_loads_first_page_after_eviction(self):
         QTest.keyClick(self.view, Qt.Key.Key_End)
         self.until(lambda: self.view.currentIndex().row() == 766)
