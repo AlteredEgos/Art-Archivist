@@ -65,6 +65,9 @@ failures emit a JSON error on stderr and exit with status 1.
   paths with identical bytes remain separate assets grouped by SHA-256. Files that
   change during a read are rejected. Original media is never written.
 - `list` uses bounded pagination; `duplicates` reports hash groups and counts.
+- [Private credit export](docs/credit-manifest.md) copies Character and Artist
+  assignments to a local pipe. The independent checker reconstructs the credit
+  map in memory only. Continue using verified backups for library recovery.
 - `thumbnail` validates the catalog fingerprint in a spawned Pillow decoder,
   enforces byte, dimension, pixel, and time limits, and atomically caches a PNG
   under the asset UUID plus SHA-256/size fingerprint. Malformed or oversized

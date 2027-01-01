@@ -12,6 +12,35 @@ from .admission import admission_session
 from .catalog import duplicates, index_file, initialize, list_assets
 
 
+def _credit_command(args):
+    import os
+    import stat
+    from .credit_manifest import MAX_BYTES, ManifestError, export_credits, reconstruct
+
+    try:
+        if args.command == "export-credits":
+            if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
+                raise ManifestError("Private credit export requires a pipe")
+            # Avoid a second buffered flush on shutdown if the reader exits.
+            pending = memoryview(export_credits(args.database))
+            while pending:
+                written = os.write(sys.stdout.fileno(), pending)
+                if not written:
+                    raise ManifestError("Incomplete credit stream")
+                pending = pending[written:]
+        else:
+            report = reconstruct(sys.stdin.buffer.read(MAX_BYTES + 1)).report()
+            print(json.dumps(report, indent=2))
+    except ManifestError as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 1
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        print(json.dumps({"error": "Credit operation refused. Check catalog access, "
+                                   "schema and stream limits."}), file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="ArtArchivist local catalog tools")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -65,7 +94,13 @@ def main(argv=None):
         command = commands.add_parser(name)
         command.add_argument("database", type=Path)
         command.add_argument("source_id")
+    export = commands.add_parser(
+        "export-credits", help="Send private Character and Artist metadata to a local pipe")
+    export.add_argument("database", type=Path)
+    commands.add_parser("check-credits", help="Validate credits from stdin entirely in memory")
     args = parser.parse_args(argv)
+    if args.command in ("export-credits", "check-credits"):
+        return _credit_command(args)
     try:
         with ExitStack() as admission:
             if hasattr(args, "database"):
