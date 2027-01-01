@@ -4692,16 +4692,9 @@ class GalleryWindow(ExternalActionsMixin, QMainWindow):
         super()._update_external_controls(*_args)
         # Startup blocks access conservatively until the catalog marker is known.
         self.restore_hold_label.setVisible(self._startup_validated and self._restore_pending)
-        try:
-            asset = self._selected_asset()
-            reason = generation_refusal(asset) if asset is not None else None
-        except (ValueError, IndexError, sqlite3.Error):
-            reason = "Selected asset is unavailable or unresolved"
-        if reason or self._restore_pending:
+        if self._restore_pending:
             self.open_external_button.setEnabled(False)
             self.open_folder_button.setEnabled(False)
-            if reason and self.external_worker is None and not self._closing:
-                self.external_feedback.setText(reason)
 
     def view_cached_selected(self):
         if self._closing:
