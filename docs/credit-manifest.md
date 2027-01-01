@@ -19,7 +19,8 @@ file and does not manage downstream destinations. A local program can use
 passing the bytes to `artarchivist.credit_manifest.reconstruct`.
 
 The producer takes a single admitted, read-only schema 8 snapshot without
-migration. The checker takes no catalog argument. It verifies the full document,
+migration. It checks database integrity and foreign keys, which can take time
+on a large catalog. The checker takes no catalog argument. It verifies the full document,
 rebuilds a separate in-memory map keyed by asset ID within the library and
 reports counts of assets, entities, assignments, unresolved media and conflicts,
 plus omissions. **All media are unresolved** because neither command looks up

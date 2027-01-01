@@ -3,6 +3,7 @@ from contextlib import closing
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -100,6 +101,22 @@ class CreditManifestTests(unittest.TestCase):
         missing = self.database.with_name("missing.sqlite3")
         self.refused("export-credits", missing)
         self.assertFalse(missing.exists())
+        if os.name == "posix":
+            loop = self.database.with_name("private-loop.sqlite3")
+            loop.symlink_to(loop.name)
+            self.assertNotIn(loop.name, self.refused("export-credits", loop))
+
+    def test_closed_reader_is_a_clean_failure(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as pipe:
+            self.refused("export-credits", self.database, stdout=pipe)
+
+    def test_damaged_type_cannot_silently_drop_a_credit(self):
+        with catalog.connect(self.database) as db:
+            db.execute("PRAGMA ignore_check_constraints = ON")
+            db.execute("UPDATE entities SET entity_type='character'")
+        self.assertIn("integrity", self.refused("export-credits", self.database))
 
     def test_no_silent_migration_or_dropped_references(self):
         for statement in ("PRAGMA user_version = 7",

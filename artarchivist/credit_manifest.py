@@ -9,7 +9,7 @@ import sqlite3
 from .admission import admission_session
 from .catalog import (SCHEMA_VERSION, _validate_catalog_schema, require_current_catalog,
                       validate_library_id)
-from .metadata import _name
+from .metadata import ENTITY_TYPES, _name
 
 
 MAX_BYTES = 4 * 1024 * 1024
@@ -167,8 +167,17 @@ def _snapshot(db):
     db.execute("BEGIN")
     library_id = require_current_catalog(db)
     _validate_catalog_schema(db, SCHEMA_VERSION)
+    # Invalid type constraints or damaged indexes can hide rows from the
+    # filtered joins even when every foreign key still resolves.
+    if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
+        raise ManifestError("Catalog integrity check failed")
     if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise ManifestError("Unresolved catalog reference")
+
+    # Some SQLite builds report integrity success for invalid enum values.
+    types = db.execute("SELECT DISTINCT entity_type FROM entities")
+    if any(kind not in ENTITY_TYPES for kind, in types):
+        raise ManifestError("Catalog entity type integrity check failed")
 
     remaining, budget = MAX_RECORDS, MAX_BYTES
 

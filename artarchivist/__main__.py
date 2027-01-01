@@ -21,17 +21,20 @@ def _credit_command(args):
         if args.command == "export-credits":
             if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
                 raise ManifestError("Private credit export requires a pipe")
-            stream = export_credits(args.database)
-            if sys.stdout.buffer.write(stream) != len(stream):
-                raise ManifestError("Incomplete credit stream")
-            sys.stdout.buffer.flush()
+            # Avoid a second buffered flush on shutdown if the reader exits.
+            pending = memoryview(export_credits(args.database))
+            while pending:
+                written = os.write(sys.stdout.fileno(), pending)
+                if not written:
+                    raise ManifestError("Incomplete credit stream")
+                pending = pending[written:]
         else:
             report = reconstruct(sys.stdin.buffer.read(MAX_BYTES + 1)).report()
             print(json.dumps(report, indent=2))
     except ManifestError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 1
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
         print(json.dumps({"error": "Credit operation refused. Check catalog access, "
                                    "schema and stream limits."}), file=sys.stderr)
         return 1
