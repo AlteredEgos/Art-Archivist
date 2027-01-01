@@ -24,7 +24,8 @@ from artarchivist.sources import add_source, scan_sources
 from prototypes.qt.preview import PreviewLimits, _decode_original
 from prototypes.qt.recovery_qt import RecoveryDialog, _identity
 from prototypes.qt.app import AssetModel, GalleryWindow
-from prototypes.qt.tests.gallery_wait import (close_window_and_wait, wait_for_initial_generation,
+from prototypes.qt.tests.gallery_wait import (dispose_widget, dispose_window_and_wait,
+                                                wait_for_initial_generation,
                                                 wait_for_selected_asset, wait_for_startup_validation)
 
 
@@ -114,7 +115,7 @@ class RecoveryUiTests(unittest.TestCase):
         self._require_native_publication()
         original_identity = _identity(self.database)
         dialog = RecoveryDialog(self.database, (self.root / "cache",))
-        self.addCleanup(dialog.close)
+        self.addCleanup(dispose_widget, dialog, self.app)
         dialog._start("backup", output=self.package)
         self.assertTrue(self._spin(lambda: dialog.worker is None))
         self.assertTrue(self.package.exists(), dialog.report.toPlainText())
@@ -128,7 +129,7 @@ class RecoveryUiTests(unittest.TestCase):
         self.assertEqual(_identity(self.database), original_identity)
         self.assertEqual(dialog.database, self.database)
         restored_dialog = RecoveryDialog(self.restored, (self.root / "cache",))
-        self.addCleanup(restored_dialog.close)
+        self.addCleanup(dispose_widget, restored_dialog, self.app)
         restored_dialog.load_mapping()
         self.assertTrue(self._spin(lambda: restored_dialog.worker is None))
         self.assertEqual(restored_dialog.mapping["state"], "restore_pending")
@@ -141,7 +142,7 @@ class RecoveryUiTests(unittest.TestCase):
         window = GalleryWindow(database, enable_thumbnails=False,
                                cache_root=self.root / "cache",
                                private_root=self.root / "private")
-        self.addCleanup(close_window_and_wait, window, self.app, timeout_ms=10_000)
+        self.addCleanup(dispose_window_and_wait, window, self.app, timeout_ms=10_000)
         self.assertNotIn("browse-only", window.external_feedback.text())
         self.assertTrue(window.restore_hold_label.isHidden())
         window.show()
@@ -204,7 +205,7 @@ class RecoveryUiTests(unittest.TestCase):
         index_file(self.database, self.media, source_id=source["source_id"])
         self._mark_restore_pending()
         dialog = RecoveryDialog(self.restored, (self.root / "cache",))
-        self.addCleanup(dialog.close)
+        self.addCleanup(dispose_widget, dialog, self.app)
         dialog.load_mapping()
         self.assertTrue(self._spin(lambda: dialog.worker is None))
         self.assertEqual(len(dialog.mapping["sources"]), 1)
@@ -228,7 +229,7 @@ class RecoveryUiTests(unittest.TestCase):
         index_file(self.database, self.media, source_id=source["source_id"])
         self._mark_restore_pending()
         dialog = RecoveryDialog(self.restored, (self.root / "cache",))
-        self.addCleanup(dialog.close)
+        self.addCleanup(dispose_widget, dialog, self.app)
         dialog.load_mapping()
         self.assertTrue(self._spin(lambda: dialog.worker is None))
         with patch("prototypes.qt.recovery_qt.QMessageBox.question",
@@ -268,7 +269,7 @@ class RecoveryUiTests(unittest.TestCase):
             raise ValueError("generated cancellation")
 
         dialog = RecoveryDialog(self.database, (self.root / "cache",))
-        self.addCleanup(dialog.close)
+        self.addCleanup(dispose_widget, dialog, self.app)
         dialog.show()
         with patch("prototypes.qt.recovery_qt.backup_metadata", side_effect=bounded_backup):
             dialog._start("backup", output=self.package)
@@ -293,7 +294,7 @@ class RecoveryUiTests(unittest.TestCase):
         window = GalleryWindow(self.database, enable_thumbnails=False,
                                cache_root=self.root / "cache",
                                private_root=self.root / "private")
-        self.addCleanup(window.close)
+        self.addCleanup(dispose_window_and_wait, window, self.app, timeout_ms=10_000)
         window.show()
         wait_for_startup_validation(window)
         dialog = window.open_recovery()
@@ -356,7 +357,7 @@ class RecoveryUiTests(unittest.TestCase):
                                                or window.recovery_dialog.worker is None, seconds=8))
                     if window.recovery_dialog is not None and window.recovery_dialog.isVisible():
                         window.recovery_dialog.close()
-                    close_window_and_wait(window, self.app, timeout_ms=10_000)
+                    dispose_window_and_wait(window, self.app, timeout_ms=10_000)
 
 
 if __name__ == "__main__":

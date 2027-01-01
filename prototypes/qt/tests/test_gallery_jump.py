@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListView
 
@@ -16,6 +17,7 @@ from benchmarks.generate_catalog import generate
 from prototypes.qt.app import GalleryWindow, ThumbnailWorker
 from prototypes.qt.tests.gallery_wait import (
     dispose_window_and_wait, wait_for_detail, wait_for_generation_after, wait_for_initial_generation,
+    wait_for_review_write,
 )
 from prototypes.qt.tests.thumbnail_fixture import isolate_thumbnail_authority
 
@@ -185,6 +187,98 @@ class FilteredKeyboardJumpTests(GalleryJumpFixture):
         self.assertEqual(reply.status, 'ok')
         return lambda status='ok': callback(replace(reply, status=status))
 
+    def review_record(self, asset_id):
+        with connect(self.window.database) as db:
+            return tuple(db.execute('SELECT workflow_state, revision FROM assets WHERE asset_id=?',
+                                    (asset_id,)).fetchone())
+
+    def assert_jump_notice(self):
+        message = self.view.accessibleDescription()
+        self.assertIn('Escape', message)
+        self.assertTrue(self.window.boundary_status.isVisible())
+        self.assertEqual(self.window.boundary_status.text(), message)
+        return message
+
+    def test_pending_end_blocks_shift_review_and_enter_until_destination_arrives(self):
+        first = self.model.loaded_asset_at(0)
+        wait_for_detail(self.window, first['asset_id'])
+        original = self.review_record(first['asset_id'])
+        deliver = self.hold_end_reply()
+        self.assert_jump_notice()
+        # Include the separate modifier press a real shifted digit sends.
+        QTest.keyPress(self.view, Qt.Key.Key_Shift)
+        self.app.sendEvent(self.view, QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_3, Qt.KeyboardModifier.ShiftModifier, '3'))
+        QTest.keyRelease(self.view, Qt.Key.Key_Shift)
+        QTest.keyClick(self.view, Qt.Key.Key_Enter)
+        self.assertFalse(self.window._mutation_pending)
+        self.assertIsNone(self.window.inspect_dialog)
+        self.assert_selected(0)
+        self.assert_jump_notice()
+        deliver()
+        self.assert_selected(766)
+        wait_for_detail(self.window, '00000000-0000-0000-0000-000000003064')
+        self.assertTrue(self.view.hasFocus())
+        name = self.view.currentIndex().data(Qt.ItemDataRole.AccessibleTextRole)
+        target = self.model.loaded_asset_at(766)
+        self.assertIn(Path(target['current_path']).name, name)
+        self.assertIn(f"state {target['workflow_state']}", name)
+        self.assertEqual(self.view.accessibleDescription(), '')
+        self.assertFalse(self.window.boundary_status.isVisible())
+        self.assertEqual(self.review_record(first['asset_id']), original)
+
+    def test_escape_while_loading_keeps_selection_after_late_page_delivery(self):
+        deliver = self.hold_end_reply()
+        QTest.keyClick(self.view, Qt.Key.Key_3)
+        self.assertFalse(self.window._mutation_pending)
+        self.assert_jump_notice()
+        QTest.keyClick(self.view, Qt.Key.Key_Escape)
+        self.assertEqual(self.view.accessibleDescription(), '')
+        self.assertFalse(self.window.boundary_status.isVisible())
+        deliver()
+        self.assert_selected(0)
+        self.assertTrue(self.view.hasFocus())
+
+    def test_failed_end_blocks_old_target_until_escape_then_allows_review(self):
+        first = self.model.loaded_asset_at(0)
+        wait_for_detail(self.window, first['asset_id'])
+        original = self.review_record(first['asset_id'])
+        deliver = self.hold_end_reply()
+        pending = self.assert_jump_notice()
+        deliver('error')
+        self.assertNotEqual(self.assert_jump_notice(), pending)
+        QTest.keyClick(self.view, Qt.Key.Key_End)
+        self.assertNotEqual(self.assert_jump_notice(), pending)
+        QTest.keyClick(self.view, Qt.Key.Key_Return)
+        QTest.keyClick(self.view, Qt.Key.Key_3)
+        self.assertIsNone(self.window.inspect_dialog)
+        self.assertFalse(self.window._mutation_pending)
+        self.assert_jump_notice()
+        self.assertEqual(self.review_record(first['asset_id']), original)
+        QTest.keyClick(self.view, Qt.Key.Key_Escape)
+        self.assertEqual(self.view.accessibleDescription(), '')
+        self.assertFalse(self.window.boundary_status.isVisible())
+        self.assert_selected(0)
+        self.assertTrue(self.view.hasFocus())
+        generation = self.model._generation
+        QTest.keyClick(self.view, Qt.Key.Key_3)
+        wait_for_review_write(self.window, row=0, asset_id=first['asset_id'],
+                              previous_generation=generation, state='reviewed')
+        self.assertEqual(self.review_record(first['asset_id']), ('reviewed', original[1] + 1))
+
+    def test_repeated_end_cannot_fall_back_from_a_cached_disabled_last_row(self):
+        # The query marks overflow rows unavailable even after the page loads.
+        self.model.request_page(766 // self.model.page_size)
+        self.until(lambda: self.model.loaded_asset_at(766, request_missing=False) is not None)
+        self.model.loaded_asset_at(766).update(overflow=True, targetable=False)
+        for _ in range(2):
+            QTest.keyClick(self.view, Qt.Key.Key_End)
+            self.assert_selected(0)
+            self.assert_jump_notice()
+        QTest.keyClick(self.view, Qt.Key.Key_3)
+        self.assertFalse(self.window._mutation_pending)
+        self.assert_jump_notice()
+
     def test_home_loads_first_page_after_eviction(self):
         QTest.keyClick(self.view, Qt.Key.Key_End)
         self.until(lambda: self.view.currentIndex().row() == 766)
@@ -205,6 +299,8 @@ class FilteredKeyboardJumpTests(GalleryJumpFixture):
         deliver = self.hold_end_reply()
         self.window.search_box.setFocus()
         self.assertTrue(self.window.search_box.hasFocus())
+        self.assertEqual(self.view.accessibleDescription(), '')
+        self.assertFalse(self.window.boundary_status.isVisible())
         self.view.setFocus()
         deliver()
         self.assert_selected(0)

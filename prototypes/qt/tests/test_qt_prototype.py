@@ -15,7 +15,7 @@ from benchmarks.generate_catalog import generate
 from prototypes.qt.app import AssetModel, GalleryWindow, REVIEW_STATES, _rss_bytes
 from prototypes.qt.package import add_nuitka_download_consent, bundle_launchable, find_artifact
 from prototypes.qt.tests.gallery_wait import (
-    close_window_and_wait,
+    dispose_window_and_wait,
     wait_for_detail,
     wait_for_initial_generation,
     wait_for_review_write,
@@ -36,7 +36,7 @@ class QtPrototypeTests(unittest.TestCase):
 
     def _cleanup_fixture(self):
         if self.window is not None:
-            close_window_and_wait(self.window, self.app)
+            dispose_window_and_wait(self.window, self.app)
         shutil.rmtree(self.temp)
 
     def test_model_pages_filters_and_updates(self):

@@ -123,8 +123,12 @@ python -m benchmarks.gallery_fixture /tmp/artarchivist-fictional-gallery
    thumbnail-error placeholder rather than a full-resolution grid decode.
    With the gallery focused, press **Home** or **End** once to select the first
    or last result in the active view. If its page is still loading, the current
-   selection stays in place. Moving focus, navigating elsewhere, or applying
-   a different filter cancels the pending jump.
+   selection stays in place. The status bar reports the jump and the gallery
+   announces it to accessibility tools. While waiting, **Enter** and the
+   review keys cannot act on the previous artwork. Press **Escape** to cancel
+   and keep the selection. Moving focus, navigating elsewhere, or applying
+   a different filter also cancels the jump. If the jump fails, press
+   **Escape** to resume at the current selection or **Apply filters** to reload.
 5. With the gallery focused, press `1` through `6` on the selected card for
    New, Needs Review, Reviewed, Organized, Ignored, and Error. Keypad digits
    and digits typed with Shift work too. Holding a key sends one review command.
