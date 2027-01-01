@@ -702,6 +702,13 @@ class ComparisonDialog(QDialog):
             tab_order.extend((pane.canvas, pane.original_button, pane.cache_button,
                               pane.fit_button, pane.zoom_in_button, pane.zoom_out_button, pane.background_box))
         tab_order.extend((self.fullscreen_button, self.close_button))
+        # QDialog can otherwise promote the first Load original button to
+        # the default, even while the other pane's canvas has focus.
+        for control in tab_order:
+            if isinstance(control, QPushButton):
+                control.setAutoDefault(False)
+                control.setDefault(False)
+                control.installEventFilter(self)
         for first, second in zip(tab_order, tab_order[1:]):
             QWidget.setTabOrder(first, second)
         self.panes["left"].canvas.setFocus()
@@ -805,6 +812,13 @@ class ComparisonDialog(QDialog):
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.KeyPress:
+            if isinstance(watched, QPushButton) and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if (watched.hasFocus() and watched.isEnabled() and not event.isAutoRepeat()
+                        and event.modifiers() in (Qt.KeyboardModifier.NoModifier,
+                                                  Qt.KeyboardModifier.KeypadModifier)):
+                    watched.click()
+                event.accept()
+                return True
             pane = next((pane for pane in self.panes.values()
                          if watched in (pane.canvas, pane.canvas.viewport())), None)
             if pane is not None and event.key() in (Qt.Key.Key_F, Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):

@@ -17,8 +17,8 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PIL import Image
-from PySide6.QtCore import QItemSelectionModel, QTimer, Qt
-from PySide6.QtGui import QImage, QTextDocument
+from PySide6.QtCore import QEvent, QItemSelectionModel, QTimer, Qt
+from PySide6.QtGui import QImage, QKeyEvent, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -445,6 +445,104 @@ class ComparisonTests(unittest.TestCase):
         self.assertTrue(self.spin(lambda: not dialog.isVisible()))
         self.assertIsNone(left.canvas._item)
         self.assertIsNone(right.canvas._item)
+
+    def test_return_never_loads_an_original_from_a_canvas_or_background(self):
+        dialog = self.dialog()
+        left, right = dialog.panes.values()
+        self.assertEqual([p.result.mode for p in (left, right)], ["cache", "cache"])
+        self.assertTrue(all(p.result.status == "ready" for p in (left, right)))
+        previous = dialog.worker
+        dialog.activateWindow()
+        for control in (right.canvas, left.canvas, right.background_box, left.background_box):
+            control.setFocus()
+            self.assertTrue(self.spin(control.hasFocus))
+            for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                QTest.keyClick(control, key)
+                self.assertIs(dialog.worker, previous)
+                self.assertFalse(dialog.queue)
+        right.original_button.setFocus()
+        self.assertTrue(self.spin(right.original_button.hasFocus))
+        QTest.keyClick(right.original_button, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        QApplication.sendEvent(right.original_button, QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, "", True))
+        self.assertIs(dialog.worker, previous)
+        QTest.keyClick(right.original_button, Qt.Key.Key_Return)
+        self.assertTrue(self.spin(lambda: not dialog.active and not dialog.queue))
+        self.assertEqual((right.result.mode, right.result.status), ("original", "ready"))
+        self.assertEqual(right.result.target, right.target)
+        self.assertEqual(left.result.mode, "cache")
+        previous = dialog.worker
+        right.canvas.setFocus()
+        self.assertTrue(self.spin(right.canvas.hasFocus))
+        QTest.keyClick(right.canvas, Qt.Key.Key_Return)
+        self.assertIs(dialog.worker, previous)
+        left.original_button.setFocus()
+        self.assertTrue(self.spin(left.original_button.hasFocus))
+        QTest.keyClick(left.original_button, Qt.Key.Key_Space)
+        self.assertTrue(self.spin(lambda: not dialog.active and not dialog.queue))
+        self.assertEqual((left.result.mode, left.result.status), ("original", "ready"))
+        self.assertEqual(left.result.target, left.target)
+
+    def test_keyboard_load_after_gallery_filter_and_offline_change_keeps_captured_pixels(self):
+        linked = self.source_backed(self.second_asset())
+        cache = self.root / "cache"
+        for asset in (self.asset, linked):
+            thumbnail_for(self.db, asset["asset_id"], cache, max_edge=128)
+
+        def media_snapshot():
+            return {p.name: (hashlib.sha256(p.read_bytes()).digest(), p.stat().st_mtime_ns)
+                    for p in self.originals.iterdir()}
+
+        before = media_snapshot()
+        window = GalleryWindow(self.db, cache_root=cache, enable_thumbnails=False)
+        self.addCleanup(close_window_and_wait, window, self.app)
+        window.show()
+        wait_for_startup_validation(window)
+        wait_for_initial_generation(window, expected_count=2)
+        ordered_ids = wait_for_all_asset_ids(window)
+        selection = window.gallery.selectionModel()
+        for row in (1, 0):
+            selection.select(window.model.index(row), QItemSelectionModel.SelectionFlag.Select)
+        self.assertTrue(window.compare_button.isEnabled())
+        window.compare_button.click()
+        dialog = window.comparison_dialog
+        self.assertIsNotNone(dialog)
+        self.assertTrue(self.spin(lambda: not dialog.active and not dialog.queue))
+        self.assertEqual([target.asset_id for target in dialog.targets], ordered_ids)
+        panes = {pane.target.asset_id: pane for pane in dialog.panes.values()}
+        offline = panes[linked["asset_id"]]
+        other = panes[self.asset["asset_id"]]
+        cached = offline.displayed_result
+        self.assertEqual((cached.mode, cached.status), ("cache", "ready"))
+        previous = dialog.worker
+
+        generation = window.model._generation
+        window.search_box.setText("fictional.png")
+        window.apply_filters_button.click()
+        wait_for_generation_after(window, generation, expected_count=1,
+                                  description="comparison target outside filtered gallery")
+        window.gallery.setCurrentIndex(window.model.index(0))
+        self.assertEqual(window.model.asset_at(0)["asset_id"], other.target.asset_id)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE sources SET health='offline'")
+        dialog.activateWindow()
+        offline.canvas.setFocus()
+        self.assertTrue(self.spin(offline.canvas.hasFocus))
+        QTest.keyClick(offline.canvas, Qt.Key.Key_Return)
+        self.assertIs(dialog.worker, previous)
+        offline.original_button.setFocus()
+        self.assertTrue(self.spin(offline.original_button.hasFocus))
+        QTest.keyClick(offline.original_button, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
+        self.assertTrue(self.spin(lambda: not dialog.active and not dialog.queue))
+        self.assertEqual((offline.result.mode, offline.result.status), ("original", "refused"))
+        self.assertEqual(offline.result.target, offline.target)
+        self.assertIn("unavailable", offline.status.text())
+        self.assertIn("still showing previous cache", offline.status.text())
+        self.assertIs(offline.displayed_result, cached)
+        self.assertIsNotNone(offline.canvas._item)
+        self.assertEqual((other.result.mode, other.result.status), ("cache", "ready"))
+        self.assertEqual([target.asset_id for target in dialog.targets], ordered_ids)
+        self.assertEqual(media_snapshot(), before)
 
     def test_gallery_captures_view_order_refuses_counts_and_pending_other_viewer(self):
         self.second_asset()
