@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
                                QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout)
 
 from artarchivist import external_actions as api
+from artarchivist.cached_preview import generation_refusal
 from artarchivist.private_eval import default_private_root
 
 
@@ -121,6 +122,10 @@ class ExternalActionsMixin:
         self.open_folder_button = QPushButton("Open containing folder")
         self.external_settings_button = QPushButton("External tools on this machine…")
         self.external_cancel_button = QPushButton("Cancel external check")
+        self.external_availability = QLabel()
+        self.external_availability.setTextFormat(Qt.TextFormat.PlainText)
+        self.external_availability.setWordWrap(True)
+        self.external_availability.setAccessibleName("External opening availability for focused artwork")
         self.external_feedback = QLabel("External actions use the focused asset. Default associations may open a viewer. Settings load on explicit use.")
         self.external_feedback.setTextFormat(Qt.TextFormat.PlainText)
         self.external_feedback.setWordWrap(True)
@@ -132,6 +137,7 @@ class ExternalActionsMixin:
             widget.setObjectName(name)
             widget.setAccessibleName(widget.text())
             layout.addWidget(widget)
+        layout.addWidget(self.external_availability)
         layout.addWidget(self.external_feedback)
         self.open_external_button.clicked.connect(self.open_external_file)
         self.open_folder_button.clicked.connect(self.open_containing_folder)
@@ -141,17 +147,23 @@ class ExternalActionsMixin:
         self.model.modelReset.connect(self._update_external_controls)
         self._update_external_controls()
 
+    @staticmethod
+    def _external_refusal(asset):
+        return api.observed_unavailable(asset) or generation_refusal(asset)
+
     def _update_external_controls(self, *_args):
         busy = self.external_worker is not None or self.external_cleanup_failed or self._closing
         try:
             asset = self._selected_asset()
-            reason = api.observed_unavailable(asset) if asset is not None else None
-            eligible = asset is not None and reason is None
-            if reason and not busy:
-                self.external_feedback.setText(reason)
+            reason = self._external_refusal(asset) if asset is not None else None
         except (ValueError, IndexError, sqlite3.Error):
-            eligible = False
-        enabled = not busy and eligible
+            asset = None
+            reason = "Selected asset is unavailable or unresolved"
+        # Focus can change before the helper acknowledges a different target.
+        # Never overwrite that result when updating the current selection.
+        self.external_availability.setText(f"Focused artwork — {reason}" if reason else "")
+        self.external_availability.setVisible(bool(reason))
+        enabled = not busy and asset is not None and not reason
         self.open_external_button.setEnabled(enabled)
         self.open_folder_button.setEnabled(enabled)
         self.external_settings_button.setEnabled(not busy)
@@ -181,7 +193,7 @@ class ExternalActionsMixin:
             asset = self._selected_asset()
             if asset is None:
                 raise ValueError("Select a focused asset.")
-            reason = api.observed_unavailable(asset)
+            reason = self._external_refusal(asset)
             if reason:
                 raise ValueError(reason)
             target = api.capture_target(asset)
@@ -211,7 +223,16 @@ class ExternalActionsMixin:
             if worker.settings is not None and self.external_settings_dialog is not None:
                 self.external_settings_dialog.accept()
         else:
-            self.external_feedback.setText(f"{Path(result.target.path).name} · {result.target.asset_id}: {result.message}")
+            action = (self.open_external_button if result.action is api.OpenAction.FILE
+                      else self.open_folder_button)
+            message = result.message
+            if result.status == "uncertain":
+                # A closed reply pipe can leave the transport message empty.
+                message = "Handoff uncertain. Check the external application before retrying."
+            elif not message:
+                message = f"Handoff status: {result.status}."
+            self.external_feedback.setText(
+                f"{action.text()} · {Path(result.target.path).name} · {result.target.asset_id} — {message}")
 
     def _external_finished(self, worker):
         if worker is not self.external_worker:

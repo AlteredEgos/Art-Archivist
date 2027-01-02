@@ -31,6 +31,10 @@ finish first. Offline, permission-denied, error or missing entries need an
 explicit scan/reconciliation, even if a file has since returned. Opening never
 rewrites source health or metadata. Valid individually indexed files also work.
 
+The external action result names the command, captured filename and asset ID.
+It stays visible when you change selection. If the newly focused artwork is
+unavailable, a separate notice explains why its open buttons are disabled.
+
 A successful result says a handoff was **requested**. It does not prove an editor
 opened, saved or reconciled. The external application belongs to the user and can
 continue after the gallery closes. After external edits, run an explicit scan.
