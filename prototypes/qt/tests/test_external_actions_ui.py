@@ -13,12 +13,14 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PIL import Image
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from artarchivist import catalog, external_actions as api
+from artarchivist.sources import add_source, scan_sources
 from prototypes.qt.app import GalleryWindow, main
 from prototypes.qt.external_actions import ExternalActionWorker
 from prototypes.qt.tests.gallery_wait import (
@@ -32,6 +34,21 @@ def _observed_external_probe(entered, *args):
     """Spawn-picklable test marker; all validation/dispatch uses the real helper."""
     entered.set()
     api._external_helper(*args)
+
+
+def _lose_requested_reply(*args):
+    """Run the real check and inert handler, dropping only its final acknowledgement."""
+    channel = args[-1]
+
+    class Channel:
+        def send(self, value):
+            if value.get("status") != "requested":
+                channel.send(value)
+
+        def __getattr__(self, name):
+            return getattr(channel, name)
+
+    api._external_helper(*args[:-1], Channel())
 
 
 class ExternalActionUITests(unittest.TestCase):
@@ -54,7 +71,12 @@ class ExternalActionUITests(unittest.TestCase):
             self.ids.append(catalog.index_file(self.db, path))
         self.log = self.root / "readonly-receipt.json"
         self.stub = self.root / "trusted_stub.py"
-        self.stub.write_text("import json,sys\nfrom pathlib import Path\nPath(sys.argv[1]).write_text(json.dumps(sys.argv[2:]))\n")
+        self.stub.write_text(
+            "import json, sys\nfrom pathlib import Path\n"
+            "receipt = Path(sys.argv[1])\n"
+            "stage = receipt.with_suffix('.partial')\n"
+            "stage.write_text(json.dumps(sys.argv[2:]))\n"
+            "stage.replace(receipt)\n")
         self.command = api.CommandSpec(sys.executable, (str(self.stub), str(self.log), "fixed $(`literal`)"))
         self.settings = api.ExternalSettings(self.command, self.command)
         self.window = GalleryWindow(self.db, external_settings=self.settings,
@@ -128,6 +150,92 @@ class ExternalActionUITests(unittest.TestCase):
         self.wait(self.log.exists)
         self.assertEqual(json.loads(self.log.read_text()), ["fixed $(`literal`)", str(self.root)])
         self.assertEqual(self.snapshot(), self.before)
+
+    def test_uncertain_folder_handoff_after_lost_reply_identifies_captured_action(self):
+        real_execute = api.execute_external_action
+
+        def factory(**kwargs):
+            return multiprocessing.get_context("spawn").Process(
+                target=_lose_requested_reply, args=kwargs["args"])
+
+        def execute(*args, **kwargs):
+            return real_execute(*args, **kwargs, process_factory=factory)
+
+        with patch.object(api, "execute_external_action", side_effect=execute) as calls:
+            button = self.window.open_folder_button
+            button.setFocus()
+            QTest.keyClick(button, Qt.Key.Key_Space)
+            worker = self.window.external_worker
+            self.assertIsNotNone(worker)
+            self.wait(lambda: self.window.external_worker is None)
+            self.wait(self.log.exists)
+            calls.assert_called_once()
+        self.assertEqual(json.loads(self.log.read_text()), ["fixed $(`literal`)", str(self.root)])
+        self.assertTrue(worker.outcome.permit_sent)
+        self.assertTrue(worker.outcome.cleanup_complete)
+        self.assertEqual(worker.outcome.status, "uncertain")
+        feedback = self.window.external_feedback.text()
+        self.assertIn(self.ids[0], feedback)
+        self.assertIn("Open containing folder", feedback)
+        self.assertIn("uncertain", feedback.casefold())
+        self.assertIn("check", feedback.casefold())
+        self.assertEqual(self.snapshot(), self.before)
+
+    def test_uncertain_handoff_survives_offline_focus_and_return(self):
+        folder = self.root / "generated"
+        folder.mkdir()
+        image = folder / "offline.png"
+        Image.new("RGB", (16, 16), "blue").save(image)
+        self.files.append(image)
+        source_id = add_source(self.db, folder, existing_file_policy="inbox")["source_id"]
+        for _ in range(2):
+            scan_sources(self.db, source_id=source_id, quiet_seconds=0)
+        with catalog.connect(self.db) as db:
+            db.execute("UPDATE sources SET health='offline' WHERE source_id=?", (source_id,))
+            self.ids.append(db.execute("SELECT asset_id FROM assets WHERE source_id=?",
+                                       (source_id,)).fetchone()[0])
+        previous = self.window.model._generation
+        self.window.model.refresh()
+        wait_for_generation_after(self.window, previous, expected_count=3)
+        self.select(0)
+        before = self.snapshot()
+        entered, release = threading.Event(), threading.Event()
+
+        def lost_ack(database, target, action, command, **kwargs):
+            entered.set()
+            if not release.wait(15):
+                raise TimeoutError("Test did not release the simulated handoff")
+            return api.ActionResult("uncertain", "", target, action, permit_sent=True)
+
+        with patch.object(api, "execute_external_action", side_effect=lost_ack) as execute:
+            try:
+                self.window.open_external_button.click()
+                self.wait(entered.is_set)
+                self.select(2)
+                self.assertEqual(self.window._selected_asset()["source_health"], "offline")
+                self.assertIsNone(self.window.external_worker.outcome)
+            finally:
+                release.set()
+                self.wait(lambda: self.window.external_worker is None)
+            feedback = self.window.external_feedback.text()
+            self.assertIn(self.ids[0], feedback)
+            self.assertIn("Open in Editor", feedback)
+            self.assertIn("uncertain", feedback.casefold())
+            self.assertIn("check", feedback.casefold())
+            availability = self.window.external_availability
+            self.assertTrue(availability.isVisible())
+            self.assertIn("offline", availability.text().casefold())
+            self.assertFalse(self.window.open_external_button.isEnabled())
+            self.assertFalse(self.window.open_folder_button.isEnabled())
+            self.select(0)
+            self.assertTrue(self.window.open_external_button.isEnabled())
+            self.assertTrue(self.window.open_folder_button.isEnabled())
+            self.assertTrue(availability.isHidden())
+            self.assertEqual(availability.text(), "")
+            self.assertEqual(self.window.external_feedback.text(), feedback)
+            execute.assert_called_once()
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.snapshot(), before)
 
     def test_cached_display_revision_refuses_after_catalog_aba(self):
         # Materialize the displayed row before another writer advances it.
