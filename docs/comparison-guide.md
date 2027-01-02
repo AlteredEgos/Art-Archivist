@@ -14,8 +14,11 @@ A miss, incompatible/corrupt cache or unavailable source is an actionable
 pane-local result; comparison never silently regenerates a cache or opens an
 original. The other pane remains usable.
 
-**Load original** explicitly verifies that pane's captured original. A
-paused/watching source needs exactly its indexed matching relation; offline,
+Use **Tab** to focus **Load original** in the intended pane, then press
+**Enter** or **Space** to verify that captured original. Pressing Enter on
+either image or its background selector leaves both originals alone.
+
+A paused/watching source needs exactly its indexed matching relation; offline,
 permission-denied, error, scanning, missing and unresolved sources cannot
 cross that boundary. A standalone asset has availability unchecked until its
 bytes are actually verified. Returning a drive or file does not implicitly
